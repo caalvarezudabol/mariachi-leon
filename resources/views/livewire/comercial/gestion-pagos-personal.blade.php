@@ -184,8 +184,10 @@
                                         <div
                                             class="flex items-center gap-2 py-1 border-b border-outline/60 last:border-0">
                                             <span
-                                                class="w-11 shrink-0 text-center rounded px-1 py-0.5 text-[11px] font-bold text-white tabular-nums {{ $chip }}"
-                                                title="{{ $estEv }}">{{ optional($evp->fecha_evento)->format('d/m') }}</span>
+                                                class="w-[4.6rem] shrink-0 text-center whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-bold text-white tabular-nums {{ $chip }}"
+                                                title="{{ $estEv }}">{{ optional($evp->fecha_evento)->format('d/m') }}
+                                                <span
+                                                    class="font-medium opacity-90">{{ substr((string) ($evp->hora_evento ?? ''), 0, 5) }}</span></span>
                                             <span class="min-w-0 flex-1 leading-tight">
                                                 <span
                                                     class="block text-xs font-semibold text-ink-primary truncate">{{ $evp->cliente->nombre_completo ?? ($evp->codigo_evento ?? 'Evento') }}</span>
@@ -198,6 +200,14 @@
                                     @empty
                                         <div class="text-xs text-ink-muted">Sin shows asignados.</div>
                                     @endforelse
+                                    @if ($d['shows']->count() > 0)
+                                        <div
+                                            class="flex items-center justify-between pt-1 mt-0.5 border-t border-outline text-xs font-bold text-ink-primary">
+                                            <span>Total shows ({{ $d['shows']->count() }})</span>
+                                            <span
+                                                class="tabular-nums">{{ $bs($d['shows']->sum('monto_asignado')) }}</span>
+                                        </div>
+                                    @endif
                                 </div>
                             @endif
 
@@ -229,6 +239,14 @@
                                 @empty
                                     <div class="text-xs text-ink-muted">Aún no se le entregó nada.</div>
                                 @endforelse
+                                @if ($d['pagos']->count() > 0)
+                                    <div
+                                        class="flex items-center justify-between pt-1 mt-0.5 border-t border-outline text-xs font-bold text-ink-primary">
+                                        <span>Total entregado</span>
+                                        <span
+                                            class="tabular-nums text-emerald-700 dark:text-emerald-400">{{ $bs($d['pagos']->sum('monto')) }}</span>
+                                    </div>
+                                @endif
                             </div>
                         </div>
                     @endif

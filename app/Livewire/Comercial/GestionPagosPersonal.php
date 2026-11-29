@@ -32,6 +32,8 @@ class GestionPagosPersonal extends Component
     public $personaId = null;
     public $modo = 'pago'; // pago | anticipo
     public $monto = '';
+    public $payDesde = ''; // rango activo al abrir el pago: esos shows se cubren primero
+    public $payHasta = '';
     public $metodo = 'Efectivo';
     public $fondo = ''; // lo que la persona deja en el fondo común (opcional)
 
@@ -69,7 +71,7 @@ class GestionPagosPersonal extends Component
         return DB::table('pagos_participantes as pp')
             ->leftJoin('evento_participantes as ep', 'ep.id', '=', 'pp.evento_participante_id')
             ->where('pp.estado', 'Valido')
-            ->when($desde, fn ($q) => $q->where('pp.fecha_pago', '>=', $desde->toDateTimeString()))
+            ->when($desde, fn($q) => $q->where('pp.fecha_pago', '>=', $desde->toDateTimeString()))
             ->selectRaw('COALESCE(pp.persona_id, ep.persona_id) as pid, SUM(pp.monto) as total')
             ->groupByRaw('COALESCE(pp.persona_id, ep.persona_id)')
             ->pluck('total', 'pid');
@@ -227,6 +229,9 @@ class GestionPagosPersonal extends Component
         $this->monto = $this->modo === 'pago'
             ? number_format(is_numeric($sugerido) && (float) $sugerido > 0 ? min((float) $sugerido, $fila->saldo) : $fila->saldo, 2, '.', '')
             : '';
+        // Si se paga desde "Por fechas", el dinero cubre primero los shows de ese rango
+        $this->payDesde = ($this->filtro === 'fechas' && $this->modo === 'pago') ? (string) $this->desde : '';
+        $this->payHasta = ($this->filtro === 'fechas' && $this->modo === 'pago') ? (string) $this->hasta : '';
         $this->modalOpen = true;
     }
 
@@ -347,10 +352,14 @@ class GestionPagosPersonal extends Component
             if (!$fila->es_mensual) {
                 $pendientes = EventoParticipante::with('pagos')
                     ->where('persona_id', $fila->id)
-                    ->whereHas('evento', fn ($q) => $q->where('estado', '!=', 'Cancelado'))
+                    ->whereHas('evento', fn($q) => $q->where('estado', '!=', 'Cancelado'))
                     ->get()
-                    ->sortBy(fn ($ep) => optional($ep->evento)->fecha_evento)
-                    ->filter(fn ($ep) => $ep->saldo_pendiente > 0);
+                    ->sortBy(function ($ep) {
+                        $f = $ep->evento && $ep->evento->fecha_evento ? Carbon::parse($ep->evento->fecha_evento)->toDateString() : '9999-12-31';
+                        $enRango = $this->payDesde && $this->payHasta && $f >= $this->payDesde && $f <= $this->payHasta;
+                        return ($enRango ? '0' : '1') . $f; // primero los del rango, luego por antigüedad
+                    })
+                    ->filter(fn($ep) => $ep->saldo_pendiente > 0);
 
                 foreach ($pendientes as $ep) {
                     if ($restante <= 0) break;
@@ -459,11 +468,11 @@ class GestionPagosPersonal extends Component
         [$rd, $rh] = $this->rangoActual();
         $idsRango = $this->idsConShow($rd, $rh);
 
-        $conActividad = fn ($p) => $p->estado === 'Activo' || abs($p->saldo) > 0.001;
+        $conActividad = fn($p) => $p->estado === 'Activo' || abs($p->saldo) > 0.001;
 
         $conteos = [
-            'pendientes' => $todas->filter(fn ($p) => abs($p->saldo) > 0.001)->count(),
-            'fechas' => $todas->filter(fn ($p) => in_array($p->id, $idsRango))->count(),
+            'pendientes' => $todas->filter(fn($p) => abs($p->saldo) > 0.001)->count(),
+            'fechas' => $todas->filter(fn($p) => in_array($p->id, $idsRango))->count(),
             'todos' => $todas->filter($conActividad)->count(),
         ];
 
@@ -493,13 +502,13 @@ class GestionPagosPersonal extends Component
                 }
                 return $p;
             });
-            $totalPeriodo = (float) $personas->filter(fn ($p) => isset($p->saldo_ver) && $p->saldo_ver > 0)->sum('saldo_ver')
-                + (float) $personas->filter(fn ($p) => $p->es_mensual && $p->saldo > 0)->sum('saldo');
+            $totalPeriodo = (float) $personas->filter(fn($p) => isset($p->saldo_ver) && $p->saldo_ver > 0)->sum('saldo_ver')
+                + (float) $personas->filter(fn($p) => $p->es_mensual && $p->saldo > 0)->sum('saldo');
         }
 
         if (trim($this->search) !== '') {
             $term = mb_strtolower(trim($this->search));
-            $personas = $personas->filter(fn ($p) => str_contains(mb_strtolower($p->nombre_completo . ' ' . $p->tipo), $term));
+            $personas = $personas->filter(fn($p) => str_contains(mb_strtolower($p->nombre_completo . ' ' . $p->tipo), $term));
         }
 
         // Detalle de las filas desplegadas (con "Por fechas" solo lo de ese rango)
@@ -520,22 +529,19 @@ class GestionPagosPersonal extends Component
                 ->where('estado', 'Valido')
                 ->where(function ($q) use ($id) {
                     $q->where('persona_id', $id)
-                        ->orWhereHas('participante', fn ($p) => $p->where('persona_id', $id));
+                        ->orWhereHas('participante', fn($p) => $p->where('persona_id', $id));
                 });
             if ($dDesde) {
-                // Pagos de los shows del rango + anticipos sueltos hechos dentro del rango
+                // Pagos de los shows del rango + todo lo entregado dentro de esas fechas
                 $qPagos->where(function ($q) use ($dDesde, $dHasta) {
-                    $q->whereHas('participante.evento', fn ($e) => $e->whereBetween('fecha_evento', [$dDesde, $dHasta]))
-                        ->orWhere(function ($w) use ($dDesde, $dHasta) {
-                            $w->whereNull('evento_participante_id')
-                                ->whereBetween('fecha_pago', [$dDesde . ' 00:00:00', $dHasta . ' 23:59:59']);
-                        });
+                    $q->whereHas('participante.evento', fn($e) => $e->whereBetween('fecha_evento', [$dDesde, $dHasta]))
+                        ->orWhereBetween('fecha_pago', [$dDesde . ' 00:00:00', $dHasta . ' 23:59:59']);
                 });
             }
 
             $detalle[$id] = [
                 'shows' => $qShows->get()
-                    ->sortByDesc(fn ($ep) => optional($ep->evento)->fecha_evento)
+                    ->sortByDesc(fn($ep) => optional($ep->evento)->fecha_evento)
                     ->take($dDesde ? 40 : 12),
                 'pagos' => $qPagos->orderByDesc('fecha_pago')->take(15)->get(),
             ];
