@@ -170,7 +170,7 @@ class ReporteFinanciero extends Component
                 $f = $col === 'fecha_pago' ? \App\Support\Caja::fechaPagoSql($col) : $col;
                 return $q->whereRaw("$f >= ?", [$desde])
                     ->selectRaw("DATE_FORMAT($f, '%Y-%m') as ym, SUM($expr) as t")
-                    ->groupByRaw("DATE_FORMAT($f, '%Y-%m')")->pluck('t', 'ym');
+                    ->groupBy('ym')->pluck('t', 'ym');
             };
             $cobros = $porMes(Pago::where('estado', 'Valido'), 'fecha_pago');
             $extras = $porMes(MovimientoFinanciero::valido()->where('tipo', 'INGRESO'), 'fecha');
