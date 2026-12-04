@@ -47,6 +47,8 @@ class GestionMovimientos extends Component
 
     // Categorías predefinidas (no viajan al navegador en cada request)
     protected $categoriasOperativas = [
+        'Minibús (gasolina / mantenimiento)',
+        'Sonido (equipos / mantenimiento)',
         'Alquiler de Local',
         'Servicios Básicos (Agua / Luz)',
         'Internet y Comunicaciones',
@@ -107,6 +109,11 @@ class GestionMovimientos extends Component
         $this->fecha = now()->format('Y-m-d');
         $this->fecha_desde = now()->startOfMonth()->format('Y-m-d');
         $this->fecha_hasta = now()->endOfMonth()->format('Y-m-d');
+
+        // Desde el dashboard ("Tengo en caja") se abre con todo el historial, porque la caja es el acumulado
+        if (request()->query('periodo') === 'todo') {
+            $this->periodo('todo');
+        }
     }
 
     public function updatingSearch()
@@ -220,6 +227,22 @@ class GestionMovimientos extends Component
         $this->categoria = '';
 
         $this->modalOpen = true;
+    }
+
+    // Gasto del minibús: se descuenta de su reserva
+    public function abrirModalMinibus()
+    {
+        $this->abrirModalCrear('EGRESO', 'OPERATIVO');
+        $this->categoria = \App\Support\Caja::MINIBUS_CATEGORIA;
+        $this->concepto = '';
+    }
+
+    // Gasto del sonido: se descuenta de su reserva
+    public function abrirModalSonido()
+    {
+        $this->abrirModalCrear('EGRESO', 'OPERATIVO');
+        $this->categoria = \App\Support\Caja::SONIDO_CATEGORIA;
+        $this->concepto = '';
     }
 
     public function updatedClasificacion($val)

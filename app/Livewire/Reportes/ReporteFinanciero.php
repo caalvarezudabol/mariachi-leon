@@ -7,6 +7,9 @@ use App\Models\Cliente;
 use App\Models\Evento;
 use App\Models\Servicio;
 use App\Models\MovimientoFinanciero;
+use App\Models\Pago;
+use App\Models\PagoParticipante;
+use Illuminate\Support\Facades\DB;
 use App\Services\Finanzas\FinanzasService;
 use App\Traits\Auditable;
 
@@ -21,6 +24,7 @@ class ReporteFinanciero extends Component
     public $evento_id = '';
     public $servicio_id = '';
     public $periodo_preset = 'este_mes';
+    public $buscar = '';
 
     public function mount()
     {
@@ -57,6 +61,15 @@ class ReporteFinanciero extends Component
         }
     }
 
+    public function limpiar()
+    {
+        $this->cliente_id = '';
+        $this->evento_id = '';
+        $this->servicio_id = '';
+        $this->buscar = '';
+        $this->aplicarPreset('este_mes');
+    }
+
     public function updatedTipoBalance()
     {
         $this->registrarAuditoria(
@@ -89,6 +102,12 @@ class ReporteFinanciero extends Component
             if ($this->cliente_id) $qEventos->where('cliente_id', $this->cliente_id);
             if ($this->evento_id) $qEventos->where('id', $this->evento_id);
             if ($this->servicio_id) $qEventos->where('servicio_id', $this->servicio_id);
+            if ($this->buscar !== '') {
+                $b = '%' . $this->buscar . '%';
+                $qEventos->where(fn($q) => $q->where('codigo_evento', 'like', $b)
+                    ->orWhereHas('cliente', fn($c) => $c->where('nombre_completo', 'like', $b))
+                    ->orWhereHas('servicio', fn($s) => $s->where('nombre', 'like', $b)));
+            }
 
             $eventos = $qEventos->orderBy('fecha_evento', 'desc')->get();
 
@@ -128,6 +147,10 @@ class ReporteFinanciero extends Component
             $qGastos = MovimientoFinanciero::valido()->operativo()->egresos();
             if ($this->fecha_inicio) $qGastos->where('fecha', '>=', $this->fecha_inicio);
             if ($this->fecha_fin) $qGastos->where('fecha', '<=', $this->fecha_fin);
+            if ($this->buscar !== '' && $this->tipo_balance === 'gastos_operativos') {
+                $b = '%' . $this->buscar . '%';
+                $qGastos->where(fn($q) => $q->where('concepto', 'like', $b)->orWhere('proveedor', 'like', $b)->orWhere('categoria', 'like', $b));
+            }
 
             $gastosOperativos = (clone $qGastos)->orderBy('fecha', 'desc')->get();
 
@@ -138,8 +161,47 @@ class ReporteFinanciero extends Component
                 ->get();
         }
 
+        // 4. Gráficos (solo en el resumen): evolución de 6 meses e ingresos por servicio
+        $evolucion = [];
+        $porServicio = collect();
+        if ($this->tipo_balance === 'consolidado') {
+            $desde = now()->subMonths(5)->startOfMonth()->toDateString();
+            $porMes = function ($q, $col, $expr = 'monto') use ($desde) {
+                $f = $col === 'fecha_pago' ? \App\Support\Caja::fechaPagoSql($col) : $col;
+                return $q->whereRaw("$f >= ?", [$desde])
+                    ->selectRaw("DATE_FORMAT($f, '%Y-%m') as ym, SUM($expr) as t")
+                    ->groupByRaw("DATE_FORMAT($f, '%Y-%m')")->pluck('t', 'ym');
+            };
+            $cobros = $porMes(Pago::where('estado', 'Valido'), 'fecha_pago');
+            $extras = $porMes(MovimientoFinanciero::valido()->where('tipo', 'INGRESO'), 'fecha');
+            $personal = $porMes(PagoParticipante::where('estado', 'Valido'), 'fecha_pago', 'monto - COALESCE(aporte_fondo, 0)');
+            $gastos = $porMes(MovimientoFinanciero::valido()->egresos(), 'fecha');
+            for ($i = 5; $i >= 0; $i--) {
+                $m = now()->subMonths($i)->startOfMonth();
+                $k = $m->format('Y-m');
+                $evolucion[] = [
+                    'mes' => ucfirst($m->translatedFormat('M')),
+                    'ing' => (float) ($cobros[$k] ?? 0) + (float) ($extras[$k] ?? 0),
+                    'egr' => (float) ($personal[$k] ?? 0) + (float) ($gastos[$k] ?? 0),
+                ];
+            }
+
+            $qs = DB::table('pagos as p')
+                ->join('contratos as c', 'c.id', '=', 'p.contrato_id')
+                ->join('servicios as s', 's.id', '=', 'c.servicio_id')
+                ->where('p.estado', 'Valido');
+            $fpSql = \App\Support\Caja::fechaPagoSql('p.fecha_pago');
+            if ($this->fecha_inicio) $qs->whereRaw("DATE($fpSql) >= ?", [$this->fecha_inicio]);
+            if ($this->fecha_fin) $qs->whereRaw("DATE($fpSql) <= ?", [$this->fecha_fin]);
+            if ($this->cliente_id) $qs->where('p.cliente_id', $this->cliente_id);
+            if ($this->evento_id) $qs->where('p.evento_id', $this->evento_id);
+            if ($this->servicio_id) $qs->where('c.servicio_id', $this->servicio_id);
+            $porServicio = $qs->selectRaw('s.nombre, SUM(p.monto) as total')->groupBy('s.id', 's.nombre')
+                ->orderByDesc('total')->limit(6)->get();
+        }
+
         $clientes = Cliente::orderBy('nombre_completo')->get(['id', 'nombre_completo']);
-        $eventosLista = Evento::orderBy('fecha_evento', 'desc')->limit(60)->get(['id', 'codigo_evento']);
+        $eventosLista = Evento::orderBy('fecha_evento', 'desc')->limit(400)->get(['id', 'codigo_evento']);
         $servicios = Servicio::where('activo', true)->orderBy('nombre')->get(['id', 'nombre']);
 
         return view('livewire.reportes.reporte-financiero', [
@@ -157,8 +219,11 @@ class ReporteFinanciero extends Component
             'servicio_id' => $this->servicio_id,
             'tipo_balance' => $this->tipo_balance,
             'periodo_preset' => $this->periodo_preset,
+            'buscar' => $this->buscar,
+            'evolucion' => $evolucion,
+            'porServicio' => $porServicio,
         ])->layout('components.layouts.app', [
-            'title' => 'Reporte Financiero y Balances - Mariachi León Guanajuato',
+            'title' => 'Informe Financiero - Mariachi León Guanajuato',
             'themed' => true,
         ]);
     }

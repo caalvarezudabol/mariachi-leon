@@ -71,44 +71,22 @@
     // Indicadores en una sola franja
     $stats = [];
     if ($puedeFinanzas) {
-        $efe = (float) ($caja['Efectivo'] ?? 0);
-        $qr = (float) ($caja['QR'] ?? 0);
-        $cajaTotal = $efe + $qr;
-        $stats[] = [
-            'label' => 'Caja total',
-            'valor' => 'Bs ' . number_format($cajaTotal, 2),
-            'sub' => 'Efectivo ' . number_format($efe, 0) . ' · QR ' . number_format($qr, 0),
-            'icon' => 'fa-vault',
-            'tono' => $cajaTotal >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400',
-            'href' => route('admin.finanzas.movimientos'),
-        ];
-        $stats[] = [
-            'label' => 'Cobrado este mes',
-            'valor' => $moneda . ' ' . number_format($cobradoMes, 2),
-            'sub' => 'ingresos de contratos',
-            'icon' => 'fa-circle-check',
-            'tono' => 'text-emerald-700 dark:text-emerald-400',
-            'href' => route('admin.pagos'),
-        ];
-        $stats[] = [
-            'label' => 'Egresos del mes',
-            'valor' => $moneda . ' ' . number_format($egresosMes, 2),
-            'sub' =>
-                'personal ' . number_format($egresoPersonalMes, 0) . ' · gastos ' . number_format($egresoGastosMes, 0),
-            'icon' => 'fa-arrow-trend-down',
-            'tono' => 'text-rose-700 dark:text-rose-400',
-            'href' => route('admin.finanzas.movimientos'),
-        ];
-        $stats[] = [
-            'label' => 'Por cobrar',
-            'valor' => $moneda . ' ' . number_format($porCobrar, 2),
-            'sub' => $contratosConSaldo . ' contratos con saldo',
-            'icon' => 'fa-hourglass-half',
-            'tono' => 'text-sky-700 dark:text-sky-400',
-            'href' => route('admin.contratos'),
-        ];
+        $mini = \App\Support\Caja::minibus();
+        $desg = \App\Support\Caja::deudaPersonalDesglose();
+        // Lo que deben los clientes, separado entre shows ya hechos y shows que aún no se hacen
+        $deHechos = (float) \App\Models\Contrato::where('saldo_pendiente', '>', 0)
+            ->whereHas(
+                'evento',
+                fn($e) => \App\Support\Caja::soloOcurridos($e->where('estado', '!=', 'Cancelado'), 'eventos'),
+            )
+            ->sum('saldo_pendiente');
+        $deFuturos = max(0.0, $porCobrar - $deHechos);
+        $mes = \App\Support\Caja::mes();
+        $miniMes = \App\Support\Caja::minibus($mes['ini'], $mes['fin']);
+        $sonido = \App\Support\Caja::sonido();
+        $sonidoMes = \App\Support\Caja::sonido($mes['ini'], $mes['fin']);
+        $nombreMes = ucfirst(now()->translatedFormat('F'));
     }
-    $stats[] = ['label' => 'Eventos del mes', 'valor' => $eventosMes, 'href' => route('admin.agenda')];
     $stats[] = [
         'label' => 'Solicitudes web',
         'valor' => $contactosNuevos,
@@ -195,17 +173,6 @@
                     @endforelse
                 </div>
             </div>
-            @if ($puedeFinanzas)
-                <x-ui.button size="sm" variant="secondary" href="{{ route('admin.reporte-ejecutivo.pdf') }}"
-                    target="_blank">
-                    <i class="fa-solid fa-file-pdf"></i>
-                    <span class="hidden sm:inline">Resumen del mes</span>
-                </x-ui.button>
-            @endif
-            <x-ui.button size="sm" variant="secondary" href="{{ route('web.home') }}" target="_blank">
-                <i class="fa-solid fa-globe"></i>
-                <span class="hidden sm:inline">Ver sitio web</span>
-            </x-ui.button>
         </div>
     </div>
 
@@ -225,21 +192,97 @@
         @endforeach
     </div>
 
-    {{-- Indicadores y caja en una franja --}}
-    <div
-        class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-{{ min(count($stats), 7) }} rounded-lg border border-outline bg-surface-card overflow-hidden divide-x divide-y divide-outline">
+    {{-- Resumen del mes (compacto) --}}
+    @if ($puedeFinanzas)
+        @php
+            $bsC = fn($n) => 'Bs ' . number_format((float) $n, 2);
+            $n0 = fn($n) => number_format((float) $n, 0);
+        @endphp
+        <div>
+            <h2 class="text-xs font-bold text-ink-secondary mb-1.5">Resumen de {{ $nombreMes }}</h2>
+            <div class="grid grid-cols-2 lg:grid-cols-6 gap-2">
+                <a href="{{ route('admin.reportes.financieros') }}" wire:navigate
+                    class="col-span-2 lg:col-span-1 rounded-lg border-2 border-rose-500 bg-rose-500/10 px-3 py-2 hover:bg-rose-500/20 transition-colors flex lg:flex-col items-center lg:items-start justify-between lg:justify-center gap-1">
+                    <span class="text-sm font-bold text-rose-700 dark:text-rose-400"><i
+                            class="fa-solid fa-cash-register mr-1.5 text-base"></i>Caja actual</span>
+                    <span class="text-xs font-bold text-rose-700 dark:text-rose-400">Ver caja <i
+                            class="fa-solid fa-arrow-right ml-0.5"></i></span>
+                </a>
+                <a href="{{ route('admin.pagos') }}" wire:navigate
+                    class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 hover:bg-emerald-500/15 transition-colors">
+                    <span class="block text-xs font-bold text-ink-secondary">Ingresos del mes</span>
+                    <span
+                        class="block text-lg font-bold leading-tight tabular-nums text-emerald-700 dark:text-emerald-400">{{ $bsC($mes['ingresos']) }}</span>
+                    <span class="block text-[11px] font-bold text-ink-secondary">Efec. {{ $n0($mes['ing_efe']) }} - QR
+                        {{ $n0($mes['ing_qr']) }}</span>
+                </a>
+                <a href="{{ route('admin.pagos-personal') }}" wire:navigate
+                    class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 hover:bg-rose-500/15 transition-colors">
+                    <span class="block text-xs font-bold text-ink-secondary">Egresos del mes</span>
+                    <span
+                        class="block text-lg font-bold leading-tight tabular-nums text-rose-700 dark:text-rose-400">{{ $bsC($mes['egresos']) }}</span>
+                    <span class="block text-[11px] font-bold text-ink-secondary">Efec. {{ $n0($mes['egr_efe']) }} - QR
+                        {{ $n0($mes['egr_qr']) }}</span>
+                    <span class="block text-[11px] font-bold text-ink-secondary">Personal {{ $n0($mes['personal']) }} -
+                        gastos {{ $n0($mes['gastos']) }}</span>
+                </a>
+                <a href="{{ route('admin.finanzas.movimientos') }}" wire:navigate
+                    class="rounded-lg border border-gold-500/30 bg-gold-500/10 px-3 py-2 hover:bg-gold-500/15 transition-colors">
+                    <span class="block text-xs font-bold text-ink-secondary"><i
+                            class="fa-solid fa-van-shuttle mr-1"></i>Minibús del mes</span>
+                    <span class="block text-xs font-bold text-ink-primary">Entró <span
+                            class="tabular-nums text-emerald-700 dark:text-emerald-400">{{ $bsC($miniMes['acumulado']) }}</span></span>
+                    <span class="block text-xs font-bold text-ink-primary">Salió <span
+                            class="tabular-nums text-rose-700 dark:text-rose-400">{{ $bsC($miniMes['gastado'] + $miniMes['entregado']) }}</span></span>
+                    <span class="block text-[11px] font-bold text-ink-secondary">Tiene {{ $bsC($mini['en_mano']) }}
+                        @if ($mini['pendiente'] > 0)
+                            - falta {{ $n0($mini['pendiente']) }}
+                        @endif
+                    </span>
+                </a>
+                <a href="{{ route('admin.finanzas.movimientos') }}" wire:navigate
+                    class="rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 hover:bg-violet-500/15 transition-colors">
+                    <span class="block text-xs font-bold text-ink-secondary"><i
+                            class="fa-solid fa-volume-high mr-1"></i>Sonido del mes</span>
+                    <span class="block text-xs font-bold text-ink-primary">Entró <span
+                            class="tabular-nums text-emerald-700 dark:text-emerald-400">{{ $bsC($sonidoMes['acumulado']) }}</span></span>
+                    <span class="block text-xs font-bold text-ink-primary">Salió <span
+                            class="tabular-nums text-rose-700 dark:text-rose-400">{{ $bsC($sonidoMes['gastado'] + $sonidoMes['entregado']) }}</span></span>
+                    <span class="block text-[11px] font-bold text-ink-secondary">Tiene {{ $bsC($sonido['en_mano']) }}
+                        @if ($sonido['pendiente'] > 0)
+                            - falta {{ $n0($sonido['pendiente']) }}
+                        @endif
+                    </span>
+                </a>
+                <div
+                    class="col-span-2 lg:col-span-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 flex flex-col gap-1">
+                    <a href="{{ route('admin.pagos') }}" wire:navigate class="block hover:opacity-80">
+                        <span class="block text-xs font-bold text-ink-secondary">Por cobrar (shows ya hechos)</span>
+                        <span
+                            class="block text-base font-bold leading-tight tabular-nums text-sky-700 dark:text-sky-400">{{ $bsC($deHechos) }}</span>
+                    </a>
+                    <a href="{{ route('admin.pagos-personal') }}" wire:navigate
+                        class="block border-t border-sky-500/20 pt-1 hover:opacity-80">
+                        <span class="block text-xs font-bold text-ink-secondary">Por pagar (shows ya hechos)</span>
+                        <span
+                            class="block text-base font-bold leading-tight tabular-nums text-amber-700 dark:text-amber-400">{{ $bsC($desg['realizada']) }}</span>
+                    </a>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Otros datos, en chico --}}
+    <div class="flex flex-wrap gap-x-5 gap-y-1 px-1 text-xs text-ink-secondary">
         @foreach ($stats as $t)
-            <a href="{{ $t['href'] }}" wire:navigate
-                class="px-3 py-1.5 -mb-px -mr-px hover:bg-gold-500/5 transition-colors min-w-0">
-                <span class="block text-[11px] text-ink-secondary truncate">
-                    @if (!empty($t['icon']))
-                        <i class="fa-solid {{ $t['icon'] }} mr-1 {{ $t['tono'] ?? '' }}"></i>
-                    @endif{{ $t['label'] }}
-                </span>
-                <span
-                    class="block text-base font-bold leading-tight tabular-nums truncate {{ $t['tono'] ?? (!empty($t['alerta']) ? 'text-amber-700 dark:text-amber-400' : 'text-ink-primary') }}">{{ $t['valor'] }}</span>
+            <a href="{{ $t['href'] }}" wire:navigate class="hover:text-ink-primary">
+                @if (!empty($t['icon']))
+                    <i class="fa-solid {{ $t['icon'] }} mr-1 {{ $t['tono'] ?? '' }}"></i>
+                @endif{{ $t['label'] }}
+                <b
+                    class="tabular-nums {{ $t['tono'] ?? (!empty($t['alerta']) ? 'text-amber-700 dark:text-amber-400' : 'text-ink-primary') }}">{{ $t['valor'] }}</b>
                 @if (!empty($t['sub']))
-                    <span class="block text-[11px] text-ink-secondary truncate">{{ $t['sub'] }}</span>
+                    <span class="text-ink-muted">- {{ $t['sub'] }}</span>
                 @endif
             </a>
         @endforeach

@@ -41,7 +41,6 @@
 @endphp
 
 <div class="space-y-3">
-
     {{-- Avisos --}}
     @if (session()->has('message'))
         <div
@@ -79,6 +78,18 @@
                     <span class="hidden sm:inline">Nuevo gasto</span>
                     <span class="sm:hidden">Gasto</span>
                 </button>
+                <button type="button" wire:click="abrirModalMinibus"
+                    class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-outline bg-surface-card hover:bg-surface-sunken text-ink-primary text-sm font-semibold transition-colors">
+                    <i class="fa-solid fa-van-shuttle text-xs text-gold-600 dark:text-gold-400"></i>
+                    <span class="hidden sm:inline">Gasto minibús</span>
+                    <span class="sm:hidden">Mini</span>
+                </button>
+                <button type="button" wire:click="abrirModalSonido"
+                    class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-outline bg-surface-card hover:bg-surface-sunken text-ink-primary text-sm font-semibold transition-colors">
+                    <i class="fa-solid fa-volume-high text-xs text-violet-600 dark:text-violet-400"></i>
+                    <span class="hidden sm:inline">Gasto sonido</span>
+                    <span class="sm:hidden">Sonido</span>
+                </button>
                 <x-ui.action-menu>
                     <x-ui.action-menu-item icon="fa-solid fa-file-pdf" target="_blank"
                         href="{{ route('admin.reportes.gastos.pdf', $paramsExport) }}">Exportar
@@ -94,6 +105,97 @@
 
         {{-- Resumen en una línea + filtros --}}
         <x-slot:filters>
+            @php
+                $cajaD = \App\Support\Caja::disponible();
+                $debePers = (float) \App\Support\Caja::deudaPersonalDesglose()['realizada'];
+                $bsM = fn($n) => 'Bs ' . number_format((float) $n, 2);
+                $fondos = [
+                    [
+                        'nombre' => 'Minibús',
+                        'icono' => 'fa-van-shuttle',
+                        'color' => 'text-gold-600 dark:text-gold-400',
+                        'f' => \App\Support\Caja::minibus(),
+                        'cat' => \App\Support\Caja::MINIBUS_CATEGORIA,
+                        'boton' => 'Gasto minibús',
+                    ],
+                    [
+                        'nombre' => 'Sonido',
+                        'icono' => 'fa-volume-high',
+                        'color' => 'text-violet-600 dark:text-violet-400',
+                        'f' => \App\Support\Caja::sonido(),
+                        'cat' => \App\Support\Caja::SONIDO_CATEGORIA,
+                        'boton' => 'Gasto sonido',
+                    ],
+                ];
+            @endphp
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2 items-start">
+                {{-- Caja: referencia de cuánto hay --}}
+                <div class="rounded-lg border-2 border-rose-500/60 bg-rose-500/5 px-3 py-1.5">
+                    <div class="text-[11px] font-bold text-rose-700 dark:text-rose-400"><i
+                            class="fa-solid fa-cash-register mr-1"></i>Caja actual</div>
+                    <div class="text-lg font-bold leading-tight tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {{ $bsM($cajaD['caja']) }}</div>
+                    <div class="text-[11px] font-bold text-ink-secondary">Efec.
+                        {{ number_format($cajaD['efectivo'], 0) }} - QR {{ number_format($cajaD['qr'], 0) }}</div>
+                    <div class="text-[11px] font-bold text-ink-secondary">Debo al personal
+                        {{ number_format($debePers, 0) }}</div>
+                </div>
+
+                @foreach ($fondos as $fd)
+                    @php
+                        $mini = $fd['f'];
+                        $gastosMini = \App\Models\MovimientoFinanciero::valido()
+                            ->egresos()
+                            ->where('categoria', $fd['cat'])
+                            ->orderByDesc('fecha')
+                            ->orderByDesc('id')
+                            ->limit(5)
+                            ->get();
+                    @endphp
+                    <details class="rounded-lg border border-outline bg-surface-card px-3 py-1.5 group">
+                        <summary class="list-none cursor-pointer">
+                            <div
+                                class="flex items-center justify-between gap-1 text-[11px] font-bold text-ink-secondary">
+                                <span><i
+                                        class="fa-solid {{ $fd['icono'] }} mr-1 {{ $fd['color'] }}"></i>{{ $fd['nombre'] }}</span>
+                                <i
+                                    class="fa-solid fa-chevron-down text-[9px] text-ink-muted transition-transform group-open:rotate-180"></i>
+                            </div>
+                            <div
+                                class="text-lg font-bold leading-tight tabular-nums {{ $mini['en_mano'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
+                                {{ $bsM($mini['en_mano']) }}</div>
+                            <div class="text-[11px] font-bold text-ink-secondary">Saldo: recibió
+                                {{ number_format($mini['entregado'], 0) }} - gastó
+                                {{ number_format($mini['gastado'], 0) }}</div>
+                            <div class="text-[11px] font-bold text-ink-secondary">Entró
+                                {{ number_format($mini['acumulado'], 0) }} - salió
+                                {{ number_format($mini['gastado'] + $mini['entregado'], 0) }}@if ($mini['pendiente'] > 0)
+                                    - por entrar {{ number_format($mini['pendiente'], 0) }}
+                                @endif
+                            </div>
+                        </summary>
+                        <div class="mt-1.5 pt-1.5 border-t border-outline text-[11px] space-y-0.5">
+                            <div class="flex justify-between"><span class="text-ink-secondary">Gastos</span><b
+                                    class="tabular-nums text-rose-700 dark:text-rose-400">{{ $bsM($mini['gastado']) }}</b>
+                            </div>
+                            <div class="flex justify-between"><span class="text-ink-secondary">Ya entregado</span><b
+                                    class="tabular-nums text-rose-700 dark:text-rose-400">{{ $bsM($mini['entregado']) }}</b>
+                            </div>
+                            @forelse ($gastosMini as $g)
+                                <div class="flex items-center justify-between gap-2">
+                                    <span
+                                        class="truncate text-ink-muted">{{ \Carbon\Carbon::parse($g->fecha)->format('d/m') }}
+                                        - {{ $g->concepto }}</span>
+                                    <b class="tabular-nums text-rose-700 dark:text-rose-400">-
+                                        {{ number_format($g->monto, 2) }}</b>
+                                </div>
+                            @empty
+                                <div class="text-ink-muted">Sin gastos todavía. Usa "{{ $fd['boton'] }}".</div>
+                            @endforelse
+                        </div>
+                    </details>
+                @endforeach
+            </div>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 text-xs">
                 <span class="text-ink-secondary">Egresos <b
                         class="tabular-nums text-sm text-rose-700 dark:text-rose-400">Bs

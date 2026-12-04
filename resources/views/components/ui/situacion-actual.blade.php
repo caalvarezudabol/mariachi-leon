@@ -1,79 +1,112 @@
-{{-- Situación de hoy: no depende de los filtros del reporte. Uso: <x-ui.situacion-actual /> --}}
+{{-- Caja actual (hoy): no depende de los filtros del reporte. Uso: <x-ui.situacion-actual /> --}}
 @php
-    $caja = \App\Support\Caja::saldos();
-    $efe = (float) ($caja['Efectivo'] ?? 0);
-    $qr = (float) ($caja['QR'] ?? 0);
-    $deuda = (float) \App\Support\Caja::deudaPersonal();
-    $fondo = (float) array_sum(\App\Support\Caja::fondoPorMetodo());
-
-    $porCobrar = (float) \App\Models\Contrato::where('saldo_pendiente', '>', 0)->sum('saldo_pendiente');
-    $nPorCobrar = \App\Models\Contrato::where('saldo_pendiente', '>', 0)->count();
-
-    $ini = now()->startOfMonth();
-    $fin = now()->endOfMonth();
-    $cobradoMes = (float) \App\Models\Pago::where('estado', 'Valido')
-        ->whereBetween('fecha_pago', [$ini->toDateString() . ' 00:00:00', $fin->toDateString() . ' 23:59:59'])
-        ->sum('monto');
-    $personalMes = (float) \App\Models\PagoParticipante::where('estado', 'Valido')
-        ->whereBetween('fecha_pago', [$ini->toDateString() . ' 00:00:00', $fin->toDateString() . ' 23:59:59'])
-        ->sum('monto');
-    $gastosMes = (float) \App\Models\MovimientoFinanciero::valido()
-        ->egresos()
-        ->whereBetween('fecha', [$ini->toDateString(), $fin->toDateString()])
-        ->sum('monto');
-    $egresoMes = $personalMes + $gastosMes;
-    $mes = ucfirst($ini->translatedFormat('F'));
+    $disp = \App\Support\Caja::disponible();
+    $mini = \App\Support\Caja::minibus();
+    $son = \App\Support\Caja::sonido();
+    $desg = \App\Support\Caja::deudaPersonalDesglose();
+    $o = \App\Support\Caja::desglose();
+    $debo = (float) $desg['realizada'];
+    $meDeben = (float) \App\Models\Contrato::where('saldo_pendiente', '>', 0)
+        ->whereHas(
+            'evento',
+            fn($q) => \App\Support\Caja::soloOcurridos($q->where('estado', '!=', 'Cancelado'), 'eventos'),
+        )
+        ->sum('saldo_pendiente');
+    // Lo que falta por entrar a los fondos del minibús y del sonido no es libre: se descuenta de lo que me deben
+    $resultado = $disp['disponible'] - $debo + $meDeben - (float) $mini['pendiente'] - (float) $son['pendiente'];
     $bs = fn($n) => 'Bs ' . number_format((float) $n, 2);
-
-    $celdas = [
-        [
-            'Caja total',
-            $bs($efe + $qr),
-            'Efectivo ' . number_format($efe, 0) . ' · QR ' . number_format($qr, 0),
-            'fa-vault',
-            $efe + $qr >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400',
-        ],
-        [
-            'Debes al personal',
-            $bs($deuda),
-            'de todos los shows',
-            'fa-hand-holding-dollar',
-            $deuda > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400',
-        ],
-        [
-            'Por cobrar',
-            $bs($porCobrar),
-            $nPorCobrar . ' contratos con saldo',
-            'fa-hourglass-half',
-            'text-sky-700 dark:text-sky-400',
-        ],
-        [
-            'Cobrado en ' . $mes,
-            $bs($cobradoMes),
-            'pagos de clientes',
-            'fa-circle-check',
-            'text-emerald-700 dark:text-emerald-400',
-        ],
-        [
-            'Egresos de ' . $mes,
-            $bs($egresoMes),
-            'personal ' . number_format($personalMes, 0) . ' · gastos ' . number_format($gastosMes, 0),
-            'fa-arrow-trend-down',
-            'text-rose-700 dark:text-rose-400',
-        ],
-        ['Fondo común', $bs($fondo), 'guardado hasta fin de año', 'fa-piggy-bank', 'text-ink-primary'],
-    ];
 @endphp
 
-<div
-    class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 rounded-lg border border-outline bg-surface-card overflow-hidden divide-x divide-y divide-outline">
-    @foreach ($celdas as [$etq, $val, $sub, $ico, $tono])
-        <div class="px-3 py-1.5 -mb-px -mr-px min-w-0">
-            <span class="block text-[11px] text-ink-secondary truncate"><i
-                    class="fa-solid {{ $ico }} mr-1 {{ $tono }}"></i>{{ $etq }}</span>
-            <span
-                class="block text-base font-bold leading-tight tabular-nums truncate {{ $tono }}">{{ $val }}</span>
-            <span class="block text-[11px] text-ink-secondary truncate">{{ $sub }}</span>
+<div class="rounded-lg border-2 border-rose-500/60 bg-surface-card overflow-hidden">
+    <div
+        class="px-3 py-1.5 bg-rose-500/10 text-sm font-bold text-rose-700 dark:text-rose-400 flex items-center justify-between gap-2">
+        <span><i class="fa-solid fa-cash-register mr-1.5"></i>Caja actual (hoy)</span>
+        <span class="text-xs">no depende de los filtros</span>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-outline">
+        {{-- Lo que tengo --}}
+        <div class="px-3 py-2 text-sm font-bold">
+            <div class="text-xs text-ink-secondary">Tengo en caja</div>
+            <div class="text-2xl tabular-nums leading-tight text-emerald-700 dark:text-emerald-400">
+                {{ $bs($disp['disponible']) }}</div>
+            <div class="text-xs text-ink-secondary">Efectivo {{ number_format($disp['efectivo'], 2) }} - QR
+                {{ number_format($disp['qr'], 2) }}@if ($disp['minibus'] > 0)
+                    - minibús aparte {{ number_format($disp['minibus'], 2) }}
+                    @endif@if ($disp['sonido'] > 0)
+                        - sonido aparte {{ number_format($disp['sonido'], 2) }}
+                    @endif
+            </div>
+            <div class="mt-1.5 grid grid-cols-2 gap-2">
+                @foreach ([['Minibús', 'fa-van-shuttle', $mini], ['Sonido', 'fa-volume-high', $son]] as [$nomF, $icF, $fF])
+                    <div class="rounded-md border border-outline bg-surface-sunken px-2 py-1">
+                        <div class="text-[11px] text-ink-secondary"><i
+                                class="fa-solid {{ $icF }} mr-1"></i>{{ $nomF }}</div>
+                        <div
+                            class="text-sm tabular-nums leading-tight {{ $fF['en_mano'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
+                            {{ $bs($fF['en_mano']) }}</div>
+                        <div class="text-[10px] text-ink-secondary">recibió {{ number_format($fF['entregado'], 0) }} -
+                            gastó {{ number_format($fF['gastado'], 0) }}</div>
+                    </div>
+                @endforeach
+            </div>
+            <details class="mt-1.5 text-xs text-ink-secondary">
+                <summary class="cursor-pointer text-rose-700 dark:text-rose-400">¿Cómo se calcula?</summary>
+                <div class="mt-1 space-y-0.5 tabular-nums">
+                    <div class="flex justify-between"><span>Cobrado a clientes (desde siempre)</span><span
+                            class="text-emerald-700 dark:text-emerald-400">+
+                            {{ number_format($o['cobros'], 2) }}</span></div>
+                    @if ($o['extra'] > 0)
+                        <div class="flex justify-between"><span>Ingresos extra</span><span
+                                class="text-emerald-700 dark:text-emerald-400">+
+                                {{ number_format($o['extra'], 2) }}</span></div>
+                    @endif
+                    <div class="flex justify-between"><span>Gastos</span><span
+                            class="text-rose-700 dark:text-rose-400">− {{ number_format($o['gastos'], 2) }}</span>
+                    </div>
+                    <div class="flex justify-between"><span>Pagado al personal</span><span
+                            class="text-rose-700 dark:text-rose-400">− {{ number_format($o['personal'], 2) }}</span>
+                    </div>
+                    @if (abs($o['fondo']) > 0.005)
+                        <div class="flex justify-between"><span>Fondo común</span><span
+                                class="text-rose-700 dark:text-rose-400">− {{ number_format($o['fondo'], 2) }}</span>
+                        </div>
+                    @endif
+                    @if ($disp['minibus'] > 0)
+                        <div class="flex justify-between"><span>Fondo minibús (aparte)</span><span
+                                class="text-rose-700 dark:text-rose-400">−
+                                {{ number_format($disp['minibus'], 2) }}</span></div>
+                    @endif
+                    @if ($disp['sonido'] > 0)
+                        <div class="flex justify-between"><span>Fondo sonido (aparte)</span><span
+                                class="text-rose-700 dark:text-rose-400">−
+                                {{ number_format($disp['sonido'], 2) }}</span></div>
+                    @endif
+                </div>
+            </details>
         </div>
-    @endforeach
+
+        {{-- Si cobro y pago lo que ya se hizo --}}
+        @php $porEntrar = (float) $mini['pendiente'] + (float) $son['pendiente']; @endphp
+        <div class="px-3 py-2 text-sm font-bold">
+            <div class="text-xs text-ink-secondary mb-1">Si cobro y pago todo lo de los shows ya hechos</div>
+            <div class="flex justify-between py-0.5"><span class="text-ink-secondary">Tengo en caja</span><span
+                    class="tabular-nums text-ink-primary">{{ $bs($disp['disponible']) }}</span></div>
+            <div class="flex justify-between py-0.5"><span class="text-ink-secondary">+ Me deben los
+                    clientes</span><span class="tabular-nums text-sky-700 dark:text-sky-400">+
+                    {{ $bs($meDeben) }}</span></div>
+            <div class="flex justify-between py-0.5"><span class="text-ink-secondary">- Debo al personal</span><span
+                    class="tabular-nums text-amber-700 dark:text-amber-400">- {{ $bs($debo) }}</span></div>
+            @if ($porEntrar > 0.001)
+                <div class="flex justify-between py-0.5"><span class="text-ink-secondary">- Es del minibús / sonido (de
+                        lo que me deben)</span><span class="tabular-nums text-amber-700 dark:text-amber-400">-
+                        {{ $bs($porEntrar) }}</span></div>
+            @endif
+            <div
+                class="mt-1 pt-1 border-t border-outline flex justify-between text-base {{ $resultado >= 0 ? 'text-emerald-800 dark:text-emerald-300' : 'text-rose-800 dark:text-rose-300' }}">
+                <span>{{ $resultado >= 0 ? 'Me quedaría' : 'Me faltaría' }}</span><span
+                    class="tabular-nums">{{ $bs(abs($resultado)) }}</span>
+            </div>
+        </div>
+    </div>
 </div>

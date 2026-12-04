@@ -26,12 +26,22 @@
         }
         return null;
     };
-    $sePuedeRefrescar = !$modalOpen && !$modalCobroOpen && !$modalHistorialPagosOpen;
+    // El show ya empezó o ya se realizó: no se puede cancelar
+    $yaPaso = function ($ev) {
+        if (in_array($ev->estado, ['Realizado', 'Finalizado'])) {
+            return true;
+        }
+        return $ev->fecha_evento
+            ->copy()
+            ->setTimeFromTimeString(substr((string) ($ev->hora_evento ?: '00:00'), 0, 8))
+            ->lte(now());
+    };
+    $sePuedeRefrescar = !$modalOpen && !$modalCobroOpen && !$modalHistorialPagosOpen && !$modalCancelOpen;
 @endphp
 <div class="space-y-4" @if ($sePuedeRefrescar) wire:poll.60s @endif>
     <!-- Mensajes de Notificación -->
     @if (session()->has('success'))
-        <div
+        <div x-data="{ ver: true }" x-show="ver"
             class="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-700 dark:text-emerald-400 text-sm flex items-center gap-3">
             <i class="fa-solid fa-circle-check text-lg"></i>
             <span>{{ session('success') }}</span>
@@ -41,14 +51,19 @@
                     <i class="fa-solid fa-print mr-1"></i>Ver recibo
                 </a>
             @endif
+            <button type="button" @click="ver = false"
+                class="{{ session('recibo_codigo') ? '' : 'ml-auto ' }}shrink-0 w-6 h-6 rounded hover:bg-emerald-500/20"
+                title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
         </div>
     @endif
 
     @if (session()->has('error'))
-        <div
+        <div x-data="{ ver: true }" x-show="ver"
             class="p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-700 dark:text-rose-400 text-sm flex items-center gap-3">
             <i class="fa-solid fa-triangle-exclamation text-lg"></i>
             <span>{{ session('error') }}</span>
+            <button type="button" @click="ver = false" class="ml-auto shrink-0 w-6 h-6 rounded hover:bg-rose-500/20"
+                title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
         </div>
     @endif
 
@@ -119,6 +134,43 @@
                         </x-ui.filter-chip>
                     </x-ui.filter-chips>
                 </div>
+
+                {{-- Fechas del show (vacío = todas) --}}
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button" wire:click="moverRango(-1)"
+                        class="w-8 h-8 shrink-0 rounded-lg bg-surface-sunken border border-outline text-ink-primary"
+                        title="Anterior"><i class="fa-solid fa-chevron-left"></i></button>
+                    <input type="date" wire:model.live="desde" title="Shows desde"
+                        class="h-8 w-[8.6rem] px-1.5 bg-surface-sunken border border-outline rounded-lg text-sm text-ink-primary focus:border-gold-500 focus:outline-none">
+                    <span class="text-ink-secondary text-xs">al</span>
+                    <input type="date" wire:model.live="hasta" title="Shows hasta"
+                        class="h-8 w-[8.6rem] px-1.5 bg-surface-sunken border border-outline rounded-lg text-sm text-ink-primary focus:border-gold-500 focus:outline-none">
+                    <button type="button" wire:click="moverRango(1)"
+                        class="w-8 h-8 shrink-0 rounded-lg bg-surface-sunken border border-outline text-ink-primary"
+                        title="Siguiente"><i class="fa-solid fa-chevron-right"></i></button>
+                    <button type="button" wire:click="rangoSemana"
+                        class="h-8 px-2.5 shrink-0 rounded-lg border border-outline bg-surface-sunken text-xs font-semibold text-ink-primary">Esta
+                        semana</button>
+                    @if ($desde || $hasta)
+                        <button type="button" wire:click="limpiarRango"
+                            class="h-8 px-2 shrink-0 rounded-lg text-xs font-semibold text-rose-700 dark:text-rose-400"
+                            title="Quitar fechas (ver todo)"><i class="fa-solid fa-xmark mr-1"></i>Todas</button>
+                    @endif
+                </div>
+
+                @if ($pasadosSinMarcar > 0)
+                    <div
+                        class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-amber-500/10 border-l-[3px] border-amber-500 text-xs">
+                        <span class="text-ink-primary"><i
+                                class="fa-solid fa-triangle-exclamation text-amber-600 dark:text-amber-400 mr-1"></i>Hay
+                            <b>{{ $pasadosSinMarcar }}</b> eventos confirmados que ya pasaron y no están marcados como
+                            realizados.</span>
+                        <button type="button" wire:click="marcarPasadosRealizados"
+                            wire:confirm="¿Marcar como realizados los {{ $pasadosSinMarcar }} eventos confirmados que ya pasaron? Los cobros y pagos no cambian."
+                            class="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">Marcar
+                            como realizados</button>
+                    </div>
+                @endif
 
                 @if ($cliente_filtro)
                     @php $clienteActivo = $clientes->firstWhere('id', $cliente_filtro); @endphp
@@ -263,10 +315,12 @@
                                         <i class="fa-solid fa-file-pdf text-xs text-rose-600"></i>
                                     </x-ui.icon-button>
                                 @endif
-                                <x-ui.icon-button class="!h-6 !w-6" wire:click="editar({{ $ev->id }})"
-                                    title="Editar evento">
-                                    <i class="fa-solid fa-pen-to-square text-xs"></i>
-                                </x-ui.icon-button>
+                                @if ($ev->estado !== 'Cancelado')
+                                    <x-ui.icon-button class="!h-6 !w-6" wire:click="editar({{ $ev->id }})"
+                                        title="Editar evento">
+                                        <i class="fa-solid fa-pen-to-square text-xs"></i>
+                                    </x-ui.icon-button>
+                                @endif
                                 <x-ui.action-menu>
                                     <x-ui.action-menu-item icon="fa-solid fa-receipt"
                                         wire:click="abrirHistorialPagos({{ $ev->id }})">
@@ -280,16 +334,27 @@
                                         </x-ui.action-menu-item>
                                     @endif
                                     @if ($ev->estado !== 'Cancelado')
-                                        <x-ui.action-menu-item icon="fa-solid fa-ban"
-                                            wire:click="cancelarEvento({{ $ev->id }})"
-                                            wire:confirm="¿Cancelar este evento? Dejará de ocupar la agenda. Los cobros ya registrados se mantienen.">
-                                            Cancelar evento
-                                        </x-ui.action-menu-item>
+                                        @unless ($yaPaso($ev))
+                                            <x-ui.action-menu-item icon="fa-solid fa-ban"
+                                                wire:click="cancelarEvento({{ $ev->id }})">
+                                                Cancelar evento
+                                            </x-ui.action-menu-item>
+                                        @endunless
                                     @else
-                                        <x-ui.action-menu-item icon="fa-solid fa-rotate-left"
-                                            wire:click="reactivarEvento({{ $ev->id }})">
-                                            Reactivar evento
-                                        </x-ui.action-menu-item>
+                                        @if (\App\Support\Caja::pendienteDevolver($ev) > 0)
+                                            <x-ui.action-menu-item icon="fa-solid fa-hand-holding-dollar"
+                                                variant="danger" wire:click="devolverCobros({{ $ev->id }})"
+                                                wire:confirm="¿Registrar la devolución de Bs {{ number_format(\App\Support\Caja::pendienteDevolver($ev), 2) }} al cliente? Saldrá de la caja como egreso.">
+                                                Devolver cobro (Bs
+                                                {{ number_format(\App\Support\Caja::pendienteDevolver($ev), 2) }})
+                                            </x-ui.action-menu-item>
+                                        @endif
+                                        @unless (\App\Support\Caja::tieneDevolucion($ev))
+                                            <x-ui.action-menu-item icon="fa-solid fa-rotate-left"
+                                                wire:click="reactivarEvento({{ $ev->id }})">
+                                                Reactivar evento
+                                            </x-ui.action-menu-item>
+                                        @endunless
                                     @endif
                                     <x-ui.action-menu-item icon="fa-solid fa-trash-can" variant="danger"
                                         wire:click="eliminarEvento({{ $ev->id }})"
@@ -407,10 +472,12 @@
                                 Imprimir contrato
                             </x-ui.action-menu-item>
                         @endif
-                        <x-ui.action-menu-item icon="fa-solid fa-pen-to-square"
-                            wire:click="editar({{ $ev->id }})">
-                            Editar evento
-                        </x-ui.action-menu-item>
+                        @if ($ev->estado !== 'Cancelado')
+                            <x-ui.action-menu-item icon="fa-solid fa-pen-to-square"
+                                wire:click="editar({{ $ev->id }})">
+                                Editar evento
+                            </x-ui.action-menu-item>
+                        @endif
                         <x-ui.action-menu-item icon="fa-solid fa-receipt"
                             wire:click="abrirHistorialPagos({{ $ev->id }})">
                             Historial de pagos
@@ -423,16 +490,27 @@
                             </x-ui.action-menu-item>
                         @endif
                         @if ($ev->estado !== 'Cancelado')
-                            <x-ui.action-menu-item icon="fa-solid fa-ban"
-                                wire:click="cancelarEvento({{ $ev->id }})"
-                                wire:confirm="¿Cancelar este evento? Dejará de ocupar la agenda. Los cobros ya registrados se mantienen.">
-                                Cancelar evento
-                            </x-ui.action-menu-item>
+                            @unless ($yaPaso($ev))
+                                <x-ui.action-menu-item icon="fa-solid fa-ban"
+                                    wire:click="cancelarEvento({{ $ev->id }})">
+                                    Cancelar evento
+                                </x-ui.action-menu-item>
+                            @endunless
                         @else
-                            <x-ui.action-menu-item icon="fa-solid fa-rotate-left"
-                                wire:click="reactivarEvento({{ $ev->id }})">
-                                Reactivar evento
-                            </x-ui.action-menu-item>
+                            @if (\App\Support\Caja::pendienteDevolver($ev) > 0)
+                                <x-ui.action-menu-item icon="fa-solid fa-hand-holding-dollar" variant="danger"
+                                    wire:click="devolverCobros({{ $ev->id }})"
+                                    wire:confirm="¿Registrar la devolución de Bs {{ number_format(\App\Support\Caja::pendienteDevolver($ev), 2) }} al cliente? Saldrá de la caja como egreso.">
+                                    Devolver cobro (Bs
+                                    {{ number_format(\App\Support\Caja::pendienteDevolver($ev), 2) }})
+                                </x-ui.action-menu-item>
+                            @endif
+                            @unless (\App\Support\Caja::tieneDevolucion($ev))
+                                <x-ui.action-menu-item icon="fa-solid fa-rotate-left"
+                                    wire:click="reactivarEvento({{ $ev->id }})">
+                                    Reactivar evento
+                                </x-ui.action-menu-item>
+                            @endunless
                         @endif
                         <x-ui.action-menu-item icon="fa-solid fa-trash-can" variant="danger"
                             wire:click="eliminarEvento({{ $ev->id }})"
@@ -464,12 +542,23 @@
                     Sin resultados
                 @endif
             </span>
-            <div>{{ $eventos->links() }}</div>
+            <div class="flex flex-wrap items-center gap-2">
+                <select wire:model.live="por_pagina" title="Eventos por página"
+                    class="h-8 px-2 bg-surface-sunken border border-outline rounded-lg text-xs text-ink-primary focus:border-gold-500 focus:outline-none">
+                    @foreach ([10, 25, 50, 100, 200] as $n)
+                        <option value="{{ $n }}">{{ $n }} por página</option>
+                    @endforeach
+                </select>
+                {{ $eventos->links() }}
+            </div>
         </x-slot:footer>
     </x-ui.panel>
 
     {{-- Modal Nuevo / Editar evento (compartido con la Agenda) --}}
     @include('livewire.comercial.partials.modal-evento')
+
+    {{-- Modal Cancelar evento (qué pasa con el dinero cobrado) --}}
+    @include('livewire.comercial.partials.cancelar-evento-modal')
 
     <!-- Modal Cobro rápido -->
     @if ($modalCobroOpen && $eventoCobro && $eventoCobro->contrato)

@@ -16,6 +16,7 @@
 @endphp
 
 <div class="space-y-3">
+
     @if (session()->has('success'))
         <div
             class="flex items-center gap-3 p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-sm text-ink-primary">
@@ -97,7 +98,7 @@
                     $esDueno = (bool) ($p->es_dueno ?? false);
                 @endphp
                 <div wire:key="persona-{{ $p->id }}"
-                    class="rounded-lg border {{ $esDueno ? 'border-gold-500 bg-gold-500/5' : 'border-outline bg-surface-card' }} overflow-hidden {{ $abierto ? 'lg:col-span-2' : '' }}">
+                    class="rounded-lg border {{ $debe ? 'border-rose-300 bg-rose-500/5 dark:border-rose-500/40' : 'border-outline bg-surface-card' }} overflow-hidden {{ $abierto ? 'lg:col-span-2' : '' }}">
                     <div class="flex items-center gap-2 px-2.5 py-1.5">
                         <button type="button" wire:click="toggleAbierto({{ $p->id }})"
                             class="flex items-center gap-2 min-w-0 flex-1 text-left" title="Ver detalle">
@@ -107,12 +108,7 @@
                             </span>
                             <span class="min-w-0">
                                 <span
-                                    class="block text-sm font-semibold text-ink-primary truncate leading-tight">{{ $p->nombre_completo }}
-                                    @if ($esDueno)
-                                        <span
-                                            class="ml-1 px-1.5 py-px rounded text-[9px] font-bold uppercase bg-gold-500 text-white align-middle">Dueño</span>
-                                    @endif
-                                </span>
+                                    class="block text-sm font-semibold text-ink-primary truncate leading-tight">{{ $p->nombre_completo }}</span>
                                 <span class="block text-[11px] text-ink-secondary truncate leading-tight">
                                     {{ $p->tipo }} -
                                     @if ($p->es_mensual)
@@ -131,7 +127,7 @@
                             @if ($debe)
                                 <div class="text-sm font-bold tabular-nums text-ink-primary">{{ $bs($saldoV) }}</div>
                                 <div class="text-[11px] text-ink-secondary">
-                                    {{ $p->es_mensual ? 'Sueldo ' . now()->locale('es')->monthName : ($enPeriodo ? 'Se le debe · ' . mb_strtolower($etiquetaPeriodo) : 'Se le debe') }}
+                                    {{ $p->es_mensual ? 'Sueldo ' . now()->locale('es')->monthName : ($enPeriodo ? 'Se le debe - ' . mb_strtolower($etiquetaPeriodo) : 'Se le debe') }}
                                 </div>
                             @elseif ($adelanto)
                                 <div class="text-sm font-bold tabular-nums text-rose-700 dark:text-rose-400">-
@@ -148,9 +144,11 @@
                                 <x-ui.button size="sm" class="!h-7 !px-2.5"
                                     wire:click="abrir({{ $p->id }}, 'pago', {{ $enPeriodo ? $saldoV : 'null' }})">Pagar</x-ui.button>
                             @endif
-                            <x-ui.button size="sm" variant="secondary" class="!h-7 !px-2"
-                                wire:click="abrir({{ $p->id }}, 'anticipo')"
-                                title="Dar anticipo">Anticipo</x-ui.button>
+                            @if ($debe)
+                                <x-ui.button size="sm" variant="secondary" class="!h-7 !px-2"
+                                    wire:click="abrir({{ $p->id }}, 'anticipo')"
+                                    title="Dar anticipo">Anticipo</x-ui.button>
+                            @endif
                             <button type="button" wire:click="toggleAbierto({{ $p->id }})"
                                 class="w-6 h-7 text-ink-muted hover:text-ink-primary" title="Ver detalle">
                                 <i
@@ -160,7 +158,7 @@
                     </div>
 
                     @if ($abierto)
-                        @php $d = $detalle[$p->id] ?? ['shows' => collect(), 'pagos' => collect()]; @endphp
+                        @php $d = $detalle[$p->id] ?? ['shows' => collect(), 'pagos' => collect(), 'otros' => collect()]; @endphp
                         <div
                             class="bg-surface-sunken/60 px-3 py-2 border-t border-outline grid grid-cols-1 {{ $p->es_mensual ? '' : 'md:grid-cols-2' }} gap-x-6 gap-y-2">
                             @if ($p->es_mensual)
@@ -194,39 +192,80 @@
                                                 <span
                                                     class="block text-[11px] text-ink-secondary truncate">{{ $evp->servicio->nombre ?? '' }}{{ ($evp->servicio->nombre ?? '') !== '' && $ep->funcion ? ' - ' : '' }}{{ $ep->funcion }}</span>
                                             </span>
-                                            <span
-                                                class="tabular-nums shrink-0 text-xs font-bold text-ink-primary">{{ $bs($ep->monto_asignado) }}</span>
+                                            @php
+                                                $pagadoShow = (float) $ep->pagos
+                                                    ->where('estado', 'Valido')
+                                                    ->sum('monto');
+                                                $faltaShow = round((float) $ep->monto_asignado - $pagadoShow, 2);
+                                            @endphp
+                                            <span class="shrink-0 text-right leading-tight tabular-nums">
+                                                <span
+                                                    class="block text-xs font-bold text-ink-primary">{{ $bs($ep->monto_asignado) }}</span>
+                                                <span
+                                                    class="block text-[10px] {{ $faltaShow > 0.001 ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400' }}">
+                                                    {{ $faltaShow > 0.001 ? 'Falta ' . $bs($faltaShow) : 'Pagado' }}
+                                                    @if ($pagadoShow > 0.001 && $faltaShow > 0.001)
+                                                        (entregado {{ $bs($pagadoShow) }})
+                                                    @endif
+                                                </span>
+                                            </span>
                                         </div>
                                     @empty
                                         <div class="text-xs text-ink-muted">Sin shows asignados.</div>
                                     @endforelse
                                     @if ($d['shows']->count() > 0)
+                                        @php
+                                            $totAsig = (float) $d['shows']->sum('monto_asignado');
+                                            $totPag = (float) $d['shows']->sum(
+                                                fn($ep) => $ep->pagos->where('estado', 'Valido')->sum('monto'),
+                                            );
+                                        @endphp
                                         <div
-                                            class="flex items-center justify-between pt-1 mt-0.5 border-t border-outline text-xs font-bold text-ink-primary">
-                                            <span>Total shows ({{ $d['shows']->count() }})</span>
-                                            <span
-                                                class="tabular-nums">{{ $bs($d['shows']->sum('monto_asignado')) }}</span>
+                                            class="pt-1 mt-0.5 border-t border-outline text-xs font-bold text-ink-primary space-y-0.5">
+                                            <div class="flex justify-between"><span>Total shows
+                                                    ({{ $d['shows']->count() }})</span><span
+                                                    class="tabular-nums">{{ $bs($totAsig) }}</span></div>
+                                            <div class="flex justify-between"><span>Entregado por estos
+                                                    shows</span><span
+                                                    class="tabular-nums text-emerald-700 dark:text-emerald-400">-
+                                                    {{ $bs($totPag) }}</span></div>
+                                            <div class="flex justify-between"><span>Falta pagar</span><span
+                                                    class="tabular-nums">{{ $bs($totAsig - $totPag) }}</span></div>
                                         </div>
                                     @endif
                                 </div>
                             @endif
 
                             <div>
+                                @php
+                                    $pagosA = $p->es_mensual ? $d['pagos']->concat($d['otros']) : $d['pagos'];
+                                    $lineaPago = function ($pg) use ($bs) {
+                                        $ev = optional($pg->participante)->evento;
+                                        return $pg->fecha_pago->format('d/m H:i') .
+                                            ' - ' .
+                                            ($pg->glosa ?: ucfirst($pg->tipo ?? 'pago')) .
+                                            ' - ' .
+                                            $pg->metodo_pago;
+                                    };
+                                @endphp
                                 <div class="text-xs font-bold uppercase tracking-wide text-ink-secondary mb-0.5">
-                                    Entregado</div>
-                                @forelse ($d['pagos'] as $pg)
-                                    <div class="flex items-center justify-between gap-2 py-0.5 text-xs"
+                                    {{ $p->es_mensual ? 'Entregado' : 'Entregado por estos shows' }}</div>
+                                @forelse ($pagosA as $pg)
+                                    @php $evp = optional($pg->participante)->evento; @endphp
+                                    <div class="flex items-center justify-between gap-2 py-px text-xs"
                                         wire:key="pg-{{ $pg->id }}">
-                                        <span class="min-w-0 truncate text-ink-primary">
-                                            {{ $pg->fecha_pago->format('d/m H:i') }} -
-                                            {{ $pg->glosa ?: ucfirst($pg->tipo ?? 'pago') }}
-                                            <span class="text-ink-secondary">
-                                                - {{ $pg->metodo_pago }}
-                                                @if ($pg->participante && $pg->participante->evento)
-                                                    -
-                                                    {{ $pg->participante->evento->cliente->nombre_completo ?? $pg->participante->evento->codigo_evento }}
-                                                @endif
-                                            </span>
+                                        <span class="min-w-0 truncate text-ink-primary" title="{{ $lineaPago($pg) }}">
+                                            <span
+                                                class="text-ink-secondary tabular-nums">{{ $pg->fecha_pago->format('d/m') }}</span>
+                                            @if ($evp)
+                                                <span
+                                                    class="font-semibold">{{ $evp->cliente->nombre_completo ?? $evp->codigo_evento }}</span>
+                                                <span class="text-ink-secondary">(show
+                                                    {{ optional($evp->fecha_evento)->format('d/m') }})</span>
+                                            @else
+                                                <span class="font-semibold">{{ $pg->glosa ?: 'Pago' }}</span>
+                                            @endif
+                                            <span class="text-ink-secondary">- {{ $pg->metodo_pago }}</span>
                                         </span>
                                         <span class="flex items-center gap-2 shrink-0">
                                             <span class="tabular-nums text-ink-primary">{{ $bs($pg->monto) }}</span>
@@ -237,17 +276,24 @@
                                         </span>
                                     </div>
                                 @empty
-                                    <div class="text-xs text-ink-muted">Aún no se le entregó nada.</div>
+                                    <div class="text-xs text-ink-muted">Nada entregado por estos shows.</div>
                                 @endforelse
-                                @if ($d['pagos']->count() > 0)
+                                @if ($pagosA->count() > 0)
                                     <div
                                         class="flex items-center justify-between pt-1 mt-0.5 border-t border-outline text-xs font-bold text-ink-primary">
                                         <span>Total entregado</span>
                                         <span
-                                            class="tabular-nums text-emerald-700 dark:text-emerald-400">{{ $bs($d['pagos']->sum('monto')) }}</span>
+                                            class="tabular-nums text-emerald-700 dark:text-emerald-400">{{ $bs($pagosA->sum('monto')) }}</span>
                                     </div>
                                 @endif
                             </div>
+                            @unless ($debe)
+                                <div class="md:col-span-2">
+                                    <button type="button" wire:click="abrir({{ $p->id }}, 'anticipo')"
+                                        class="text-xs font-semibold text-ink-secondary hover:text-ink-primary underline">Dar
+                                        un anticipo a {{ $p->nombre_completo }}</button>
+                                </div>
+                            @endunless
                         </div>
                     @endif
                 </div>

@@ -88,7 +88,7 @@ class Dashboard extends Component
         $porRealizar = ['Confirmado', 'Reservado', 'Pendiente', 'Cotizado'];
         $candidatos = Evento::with(['cliente', 'servicio', 'contrato'])
             ->whereIn('estado', $porRealizar)
-            ->whereBetween('fecha_evento', [$hoy->copy()->subDays(30)->toDateString(), $hoy->copy()->addDays(2)->toDateString()])
+            ->whereBetween('fecha_evento', [$hoy->copy()->subDay()->toDateString(), $hoy->copy()->addDays(2)->toDateString()])
             ->orderBy('fecha_evento')->orderBy('hora_evento')
             ->get();
 

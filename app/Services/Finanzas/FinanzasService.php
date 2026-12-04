@@ -27,9 +27,12 @@ class FinanzasService
         $metodoPago = $filtros['metodo_pago'] ?? null;
 
         // 1. CONTRATOS (Total Contratado)
-        $qContratos = Contrato::query()->where('estado', '!=', 'Cancelado');
+        // Los eventos cancelados no cuentan como contratado ni por cobrar
+        $qContratos = Contrato::query()->where('estado', '!=', 'Cancelado')
+            ->whereHas('evento', fn($e) => $e->where('estado', '!=', 'Cancelado'));
         if ($fechaInicio && $fechaFin) {
-            $qContratos->whereBetween('fecha_contrato', [$fechaInicio, $fechaFin]);
+            // El período se mide por la fecha del show (igual que el personal)
+            $qContratos->whereHas('evento', fn($e) => $e->whereBetween('fecha_evento', [$fechaInicio, $fechaFin]));
         }
         if ($clienteId) {
             $qContratos->where('cliente_id', $clienteId);
@@ -46,7 +49,7 @@ class FinanzasService
         // 2. PAGOS DE CLIENTES (Total Cobrado y Saldo Pendiente)
         $qPagos = Pago::query()->where('estado', 'Valido');
         if ($fechaInicio && $fechaFin) {
-            $qPagos->whereBetween('fecha_pago', [$fechaInicio, $fechaFin]);
+            $qPagos->whereRaw(\App\Support\Caja::fechaPagoSql() . ' BETWEEN ? AND ?', [$fechaInicio, $fechaFin]);
         }
         if ($clienteId) {
             $qPagos->where('cliente_id', $clienteId);
@@ -61,10 +64,13 @@ class FinanzasService
             $qPagos->where('metodo_pago', $metodoPago);
         }
         $totalCobrado = (float) $qPagos->sum('monto');
-        $saldoPendienteClientes = max(0.0, $totalContratado - $totalCobrado);
+        // Por cobrar = saldo real de los contratos vigentes (igual que Cobros y el inicio)
+        $saldoPendienteClientes = max(0.0, (float) (clone $qContratos)->sum('saldo_pendiente'));
 
         // 3. PARTICIPANTES & COMISIONES (Asignado, Pagado y Saldo Pendiente)
-        $qPart = EventoParticipante::query();
+        // Personal de eventos cancelados no se debe ni se asigna
+        $qPart = EventoParticipante::query()
+            ->whereHas('evento', fn($e) => $e->where('estado', '!=', 'Cancelado'));
         if ($fechaInicio && $fechaFin) {
             $qPart->whereHas('evento', fn($e) => $e->whereBetween('fecha_evento', [$fechaInicio, $fechaFin]));
         }
@@ -82,7 +88,7 @@ class FinanzasService
         // Pagos válidos a participantes
         $qPagosPart = PagoParticipante::query()->where('estado', 'Valido');
         if ($fechaInicio && $fechaFin) {
-            $qPagosPart->whereBetween('fecha_pago', [$fechaInicio, $fechaFin]);
+            $qPagosPart->whereRaw(\App\Support\Caja::fechaPagoSql() . ' BETWEEN ? AND ?', [$fechaInicio, $fechaFin]);
         }
         if ($eventoId) {
             $qPagosPart->where('evento_id', $eventoId);
@@ -97,7 +103,18 @@ class FinanzasService
             $qPagosPart->where('metodo_pago', $metodoPago);
         }
         $totalPagadoParticipantes = (float) $qPagosPart->sum('monto');
-        $saldoPendienteParticipantes = max(0.0, $totalAsignadoParticipantes - $totalPagadoParticipantes);
+        // El minibús (Transporte) y el Sonido no son una deuda: su asignación va a su fondo. No cuenta en "falta pagar".
+        $noTransporte = fn($col) => "{$col} NOT IN (SELECT id FROM musicos_personal WHERE tipo IN ('Transporte', 'Sonido'))";
+        $asigSinMini = (float) (clone $qPart)->whereRaw($noTransporte('persona_id'))->sum('monto_asignado');
+        $pagSinMini = (float) (clone $qPagosPart)->whereRaw(
+            "(COALESCE(persona_id, (SELECT ep.persona_id FROM evento_participantes ep WHERE ep.id = pagos_participantes.evento_participante_id)) IS NULL OR "
+                . $noTransporte("COALESCE(persona_id, (SELECT ep.persona_id FROM evento_participantes ep WHERE ep.id = pagos_participantes.evento_participante_id))") . ")"
+        )->sum('monto');
+        // Ya pagado por los shows de este período (sin importar el día del pago): así Asignado - Pagado = Falta
+        $pagadoShowsSinMini = (float) PagoParticipante::query()->where('estado', 'Valido')
+            ->whereIn('evento_participante_id', (clone $qPart)->whereRaw($noTransporte('persona_id'))->select('id'))
+            ->sum('monto');
+        $saldoPendienteParticipantes = max(0.0, $asigSinMini - $pagadoShowsSinMini);
 
         // 4. GASTOS OPERATIVOS Y GASTOS POR EVENTO (Movimientos Financieros)
         $qGastosOp = MovimientoFinanciero::query()->valido()->egresos()->operativos();
@@ -155,6 +172,9 @@ class FinanzasService
             'total_contratado' => $totalContratado,
             'count_contratos' => $countContratos,
             'total_cobrado' => $totalCobrado,
+            'cobrado_de_contratos' => max(0.0, $totalContratado - $saldoPendienteClientes),
+            'asignado_sin_minibus' => $asigSinMini,
+            'pagado_shows_sin_minibus' => $pagadoShowsSinMini,
             'saldo_pendiente_clientes' => $saldoPendienteClientes,
             'total_asignado_participantes' => $totalAsignadoParticipantes,
             'total_pagado_participantes' => $totalPagadoParticipantes,
@@ -195,8 +215,8 @@ class FinanzasService
 
         // Ingresos de clientes por mes
         $pagosMes = Pago::where('estado', 'Valido')
-            ->where('fecha_pago', '>=', now()->subMonths(6)->startOfMonth())
-            ->selectRaw("DATE_FORMAT(fecha_pago, '%Y-%m') as mes, SUM(monto) as total")
+            ->whereRaw(\App\Support\Caja::fechaPagoSql() . ' >= ?', [now()->subMonths(6)->startOfMonth()->toDateTimeString()])
+            ->selectRaw("DATE_FORMAT(" . \App\Support\Caja::fechaPagoSql() . ", '%Y-%m') as mes, SUM(monto) as total")
             ->groupBy('mes')
             ->pluck('total', 'mes')
             ->toArray();
@@ -219,8 +239,8 @@ class FinanzasService
 
         // Pagos a participantes por mes
         $pagosPartMes = PagoParticipante::where('estado', 'Valido')
-            ->where('fecha_pago', '>=', now()->subMonths(6)->startOfMonth())
-            ->selectRaw("DATE_FORMAT(fecha_pago, '%Y-%m') as mes, SUM(monto) as total")
+            ->whereRaw(\App\Support\Caja::fechaPagoSql() . ' >= ?', [now()->subMonths(6)->startOfMonth()->toDateTimeString()])
+            ->selectRaw("DATE_FORMAT(" . \App\Support\Caja::fechaPagoSql() . ", '%Y-%m') as mes, SUM(monto) as total")
             ->groupBy('mes')
             ->pluck('total', 'mes')
             ->toArray();

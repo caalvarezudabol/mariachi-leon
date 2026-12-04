@@ -148,6 +148,7 @@ class GestionPagosPersonal extends Component
             })
             ->where('e.estado', '!=', 'Cancelado')
             ->whereBetween('e.fecha_evento', [$desde->toDateString(), $hasta->toDateString()])
+            ->tap(fn($q) => \App\Support\Caja::sinFondoMinibus($q))
             ->selectRaw('ep.persona_id as pid, COUNT(DISTINCT ep.id) as shows, COALESCE(SUM(pp.monto),0) as pagado')
             ->groupBy('ep.persona_id')
             ->get();
@@ -157,6 +158,7 @@ class GestionPagosPersonal extends Component
             ->join('eventos as e', 'e.id', '=', 'ep.evento_id')
             ->where('e.estado', '!=', 'Cancelado')
             ->whereBetween('e.fecha_evento', [$desde->toDateString(), $hasta->toDateString()])
+            ->tap(fn($q) => \App\Support\Caja::sinFondoMinibus($q))
             ->selectRaw('ep.persona_id as pid, SUM(ep.monto_asignado) as total')
             ->groupBy('ep.persona_id')
             ->pluck('total', 'pid');
@@ -178,6 +180,7 @@ class GestionPagosPersonal extends Component
         $asignado = DB::table('evento_participantes as ep')
             ->join('eventos as e', 'e.id', '=', 'ep.evento_id')
             ->where('e.estado', '!=', 'Cancelado')
+            ->tap(fn($q) => \App\Support\Caja::sinFondoMinibus($q))
             ->selectRaw('ep.persona_id as pid, SUM(ep.monto_asignado) as total, COUNT(*) as shows')
             ->groupBy('ep.persona_id')
             ->get()
@@ -353,6 +356,7 @@ class GestionPagosPersonal extends Component
                 $pendientes = EventoParticipante::with('pagos')
                     ->where('persona_id', $fila->id)
                     ->whereHas('evento', fn($q) => $q->where('estado', '!=', 'Cancelado'))
+                    ->tap(fn($q) => \App\Support\Caja::sinFondoMinibus($q, 'evento_participantes'))
                     ->get()
                     ->sortBy(function ($ep) {
                         $f = $ep->evento && $ep->evento->fecha_evento ? Carbon::parse($ep->evento->fecha_evento)->toDateString() : '9999-12-31';
@@ -518,6 +522,7 @@ class GestionPagosPersonal extends Component
         foreach ($this->abiertos as $id) {
             $qShows = EventoParticipante::with('evento.cliente', 'pagos')
                 ->where('persona_id', $id)
+                ->tap(fn($q) => \App\Support\Caja::sinFondoMinibus($q, 'evento_participantes'))
                 ->whereHas('evento', function ($q) use ($dDesde, $dHasta) {
                     $q->where('estado', '!=', 'Cancelado');
                     if ($dDesde) {
@@ -539,11 +544,19 @@ class GestionPagosPersonal extends Component
                 });
             }
 
+            $shows = $qShows->get()
+                ->sortByDesc(fn($ep) => optional($ep->evento)->fecha_evento)
+                ->take($dDesde ? 40 : 12)
+                ->values();
+            $idsShows = $shows->pluck('id')->all();
+            $todosPagos = $qPagos->orderByDesc('fecha_pago')->take(60)->get();
+
+            // Pagos de los shows que se ven en la lista (cuadran con Pagado/Falta de cada show)
+            // y pagos hechos en esas fechas por OTROS shows o anticipos (no se restan de estos shows)
             $detalle[$id] = [
-                'shows' => $qShows->get()
-                    ->sortByDesc(fn($ep) => optional($ep->evento)->fecha_evento)
-                    ->take($dDesde ? 40 : 12),
-                'pagos' => $qPagos->orderByDesc('fecha_pago')->take(15)->get(),
+                'shows' => $shows,
+                'pagos' => $todosPagos->filter(fn($pg) => in_array($pg->evento_participante_id, $idsShows))->values(),
+                'otros' => $todosPagos->reject(fn($pg) => in_array($pg->evento_participante_id, $idsShows))->values(),
             ];
         }
 
@@ -571,6 +584,7 @@ class GestionPagosPersonal extends Component
             ->join('eventos as e', 'e.id', '=', 'ep.evento_id')
             ->where('e.estado', '!=', 'Cancelado')
             ->whereBetween('e.fecha_evento', [$desde->toDateString(), $hasta->toDateString()])
+            ->tap(fn($q) => \App\Support\Caja::sinFondoMinibus($q))
             ->distinct()
             ->pluck('ep.persona_id')
             ->all();
