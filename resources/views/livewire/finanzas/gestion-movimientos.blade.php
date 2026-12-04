@@ -116,6 +116,7 @@
                         'color' => 'text-gold-600 dark:text-gold-400',
                         'f' => \App\Support\Caja::minibus(),
                         'cat' => \App\Support\Caja::MINIBUS_CATEGORIA,
+                        'like' => '%mini%',
                         'boton' => 'Gasto minibús',
                     ],
                     [
@@ -124,6 +125,7 @@
                         'color' => 'text-violet-600 dark:text-violet-400',
                         'f' => \App\Support\Caja::sonido(),
                         'cat' => \App\Support\Caja::SONIDO_CATEGORIA,
+                        'like' => null,
                         'boton' => 'Gasto sonido',
                     ],
                 ];
@@ -146,10 +148,15 @@
                         $mini = $fd['f'];
                         $gastosMini = \App\Models\MovimientoFinanciero::valido()
                             ->egresos()
-                            ->where('categoria', $fd['cat'])
+                            // Mismos gastos que se suman en el fondo: su categoría y, en el minibús, los antiguos que dicen "mini" en el concepto
+                            ->where(
+                                fn($q) => $fd['like']
+                                    ? $q->where('categoria', $fd['cat'])->orWhere('concepto', 'like', $fd['like'])
+                                    : $q->where('categoria', $fd['cat']),
+                            )
                             ->orderByDesc('fecha')
                             ->orderByDesc('id')
-                            ->limit(5)
+                            ->limit(8)
                             ->get();
                     @endphp
                     <details class="rounded-lg border border-outline bg-surface-card px-3 py-1.5 group">
