@@ -242,6 +242,13 @@ class Caja
         ];
     }
 
+    /** Gastos del minibús/sonido: salen de la plata que ya se les entregó, no de la caja. */
+    private static function sinGastosDeFondos($q)
+    {
+        return $q->where(fn($w) => $w->whereNull('categoria')->orWhereNotIn('categoria', [self::MINIBUS_CATEGORIA, self::SONIDO_CATEGORIA]))
+            ->where(fn($w) => $w->whereNull('concepto')->orWhere('concepto', 'not like', '%mini%'));
+    }
+
     /** Caja por método: cobros + ingresos extra - gastos - pagos a personal - aportes al fondo + retiros del fondo. */
     public static function saldos(): array
     {
@@ -257,7 +264,7 @@ class Caja
 
         $sumar(Pago::where('estado', 'Valido'), 'metodo_pago', 1);
         $sumar(MovimientoFinanciero::where('estado', 'Valido')->where('tipo', 'INGRESO'), 'metodo_pago', 1);
-        $sumar(MovimientoFinanciero::where('estado', 'Valido')->where('tipo', 'EGRESO'), 'metodo_pago', -1);
+        $sumar(self::sinGastosDeFondos(MovimientoFinanciero::where('estado', 'Valido')->where('tipo', 'EGRESO')), 'metodo_pago', -1);
         // Al personal solo sale lo que recibe en mano; lo que deja en el fondo se resta con el aporte.
         $sumar(PagoParticipante::where('estado', 'Valido'), 'metodo_pago', -1, 'monto - COALESCE(aporte_fondo, 0)');
         $sumar(FondoComunMovimiento::where('estado', 'Valido')->where('tipo', 'INGRESO'), 'metodo', -1);
@@ -271,7 +278,7 @@ class Caja
     {
         $cobros = (float) Pago::where('estado', 'Valido')->sum('monto');
         $extra = (float) MovimientoFinanciero::where('estado', 'Valido')->where('tipo', 'INGRESO')->sum('monto');
-        $gastos = (float) MovimientoFinanciero::where('estado', 'Valido')->where('tipo', 'EGRESO')->sum('monto');
+        $gastos = (float) self::sinGastosDeFondos(MovimientoFinanciero::where('estado', 'Valido')->where('tipo', 'EGRESO'))->sum('monto');
         $personal = (float) PagoParticipante::where('estado', 'Valido')->sum(DB::raw('monto - COALESCE(aporte_fondo, 0)'));
         $fondoIn = (float) FondoComunMovimiento::where('estado', 'Valido')->where('tipo', 'INGRESO')->sum('monto');
         $fondoOut = (float) FondoComunMovimiento::where('estado', 'Valido')->where('tipo', 'EGRESO')->sum('monto');
