@@ -129,6 +129,19 @@ class Caja
         return self::fondo('Sonido', self::SONIDO_CATEGORIA, null, $desde, $hasta);
     }
 
+    /** Últimos gastos de un fondo ('minibus' o 'sonido'): los mismos que se restan en su saldo. */
+    public static function gastosFondo(string $clave, int $limite = 8)
+    {
+        $esMini = $clave === 'minibus';
+        $categoria = $esMini ? self::MINIBUS_CATEGORIA : self::SONIDO_CATEGORIA;
+
+        return MovimientoFinanciero::valido()->egresos()
+            ->where(fn($q) => $esMini
+                ? $q->where('categoria', $categoria)->orWhere('concepto', 'like', '%mini%')
+                : $q->where('categoria', $categoria))
+            ->orderByDesc('fecha')->orderByDesc('id')->limit($limite)->get();
+    }
+
     /** Cálculo común de un fondo aparte (minibús, sonido) según el tipo de personal. */
     private static function fondo(string $tipo, string $categoria, ?string $conceptoLike, ?string $desde, ?string $hasta): array
     {

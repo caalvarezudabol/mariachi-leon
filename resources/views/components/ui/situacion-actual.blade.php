@@ -37,17 +37,39 @@
                         - sonido aparte {{ number_format($disp['sonido'], 2) }}
                     @endif
             </div>
-            <div class="mt-1.5 grid grid-cols-2 gap-2">
-                @foreach ([['Minibús', 'fa-van-shuttle', $mini], ['Sonido', 'fa-volume-high', $son]] as [$nomF, $icF, $fF])
-                    <div class="rounded-md border border-outline bg-surface-sunken px-2 py-1">
-                        <div class="text-[11px] text-ink-secondary"><i
-                                class="fa-solid {{ $icF }} mr-1"></i>{{ $nomF }}</div>
-                        <div
-                            class="text-sm tabular-nums leading-tight {{ $fF['en_mano'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
-                            {{ $bs($fF['en_mano']) }}</div>
-                        <div class="text-[10px] text-ink-secondary">recibió {{ number_format($fF['entregado'], 0) }} -
-                            gastó {{ number_format($fF['gastado'], 0) }}</div>
-                    </div>
+            <div class="mt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
+                @foreach ([['Minibús', 'fa-van-shuttle', $mini, 'minibus'], ['Sonido', 'fa-volume-high', $son, 'sonido']] as [$nomF, $icF, $fF, $claveF])
+                    <details class="rounded-md border border-outline bg-surface-sunken px-2 py-1 group">
+                        <summary class="list-none cursor-pointer">
+                            <div class="flex items-center justify-between text-[11px] text-ink-secondary"><span><i
+                                        class="fa-solid {{ $icF }} mr-1"></i>{{ $nomF }}</span><i
+                                    class="fa-solid fa-chevron-down text-[9px] text-ink-muted transition-transform group-open:rotate-180"></i>
+                            </div>
+                            <div
+                                class="text-sm tabular-nums leading-tight {{ $fF['en_mano'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
+                                {{ $bs($fF['en_mano']) }}</div>
+                            <div class="text-[10px] text-ink-secondary">recibió {{ number_format($fF['entregado'], 0) }}
+                                - gastó {{ number_format($fF['gastado'], 0) }}</div>
+                        </summary>
+                        <div class="mt-1 pt-1 border-t border-outline text-[11px] space-y-0.5">
+                            @forelse (\App\Support\Caja::gastosFondo($claveF) as $g)
+                                <div class="flex items-center justify-between gap-2">
+                                    <span
+                                        class="truncate text-ink-secondary">{{ \Carbon\Carbon::parse($g->fecha)->format('d/m') }}
+                                        - {{ $g->concepto }}</span>
+                                    <span class="tabular-nums text-rose-700 dark:text-rose-400">-
+                                        {{ number_format($g->monto, 2) }}</span>
+                                </div>
+                            @empty
+                                <div class="text-ink-muted">Sin gastos registrados.</div>
+                            @endforelse
+                            <div class="flex items-center justify-between gap-2 border-t border-outline pt-0.5">
+                                <span class="text-ink-secondary">Ya recibió (pagos)</span>
+                                <span
+                                    class="tabular-nums text-ink-primary">{{ number_format($fF['entregado'], 2) }}</span>
+                            </div>
+                        </div>
+                    </details>
                 @endforeach
             </div>
             <details class="mt-1.5 text-xs text-ink-secondary">
