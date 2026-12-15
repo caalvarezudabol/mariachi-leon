@@ -14,6 +14,7 @@ class MovimientoFinanciero extends Model
         'tipo',
         'clasificacion',
         'categoria',
+        'cuenta_persona_id',
         'evento_id',
         'contrato_id',
         'proveedor',
@@ -50,6 +51,12 @@ class MovimientoFinanciero extends Model
     public function contrato(): BelongsTo
     {
         return $this->belongsTo(Contrato::class, 'contrato_id');
+    }
+
+    /** Cuenta aparte (persona) de la que sale este gasto: minibús, sonido, sonidista... */
+    public function cuentaPersona(): BelongsTo
+    {
+        return $this->belongsTo(MusicoPersonal::class, 'cuenta_persona_id');
     }
 
     public function user(): BelongsTo

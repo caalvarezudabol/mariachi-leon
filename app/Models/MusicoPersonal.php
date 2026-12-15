@@ -25,6 +25,7 @@ class MusicoPersonal extends Model
         'tarifa_evento',
         'sueldo_mensual',
         'va_en_todos_eventos',
+        'cuenta_aparte',
         'user_id',
     ];
 
@@ -32,6 +33,7 @@ class MusicoPersonal extends Model
         'tarifa_evento' => 'decimal:2',
         'sueldo_mensual' => 'decimal:2',
         'va_en_todos_eventos' => 'boolean',
+        'cuenta_aparte' => 'boolean',
     ];
 
     public function assignments(): HasMany

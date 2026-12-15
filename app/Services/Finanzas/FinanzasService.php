@@ -104,7 +104,7 @@ class FinanzasService
         }
         $totalPagadoParticipantes = (float) $qPagosPart->sum('monto');
         // El minibús (Transporte) y el Sonido no son una deuda: su asignación va a su fondo. No cuenta en "falta pagar".
-        $noTransporte = fn($col) => "{$col} NOT IN (SELECT id FROM musicos_personal WHERE tipo IN ('Transporte', 'Sonido'))";
+        $noTransporte = fn($col) => "{$col} NOT IN (SELECT id FROM musicos_personal WHERE tipo IN ('Transporte', 'Sonido') OR cuenta_aparte = 1)";
         $asigSinMini = (float) (clone $qPart)->whereRaw($noTransporte('persona_id'))->sum('monto_asignado');
         $pagSinMini = (float) (clone $qPagosPart)->whereRaw(
             "(COALESCE(persona_id, (SELECT ep.persona_id FROM evento_participantes ep WHERE ep.id = pagos_participantes.evento_participante_id)) IS NULL OR "

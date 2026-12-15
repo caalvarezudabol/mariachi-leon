@@ -121,6 +121,12 @@
                                                 <i class="fa-solid fa-thumbtack text-[10px]"></i> En todos los eventos
                                             </span>
                                         @endif
+                                        @if ($p->cuenta_aparte || in_array($p->tipo, \App\Support\Caja::TIPOS_FONDO, true))
+                                            <span class="ml-1 text-sky-700 dark:text-sky-400"
+                                                title="Lo que recibe y gasta se lleva en una cuenta aparte">
+                                                <i class="fa-solid fa-wallet text-[10px]"></i> Cuenta aparte
+                                            </span>
+                                        @endif
                                     </div>
                                 </div>
                             </div>
@@ -353,6 +359,13 @@
                             <input type="checkbox" wire:model="es_dueno"
                                 class="w-4 h-4 rounded border-outline accent-amber-500">
                             <span>Es dueño</span>
+                        </label>
+                        <label
+                            class="inline-flex items-center gap-2 text-sm font-semibold text-ink-primary cursor-pointer"
+                            title="Lleva su plata aparte, como el minibús: lo que recibe y lo que gasta, con efectivo y QR. El minibús y el sonido ya lo tienen automático.">
+                            <input type="checkbox" wire:model="cuenta_aparte"
+                                class="w-4 h-4 rounded border-outline accent-amber-500">
+                            <span>Cuenta aparte</span>
                         </label>
                     </div>
 

@@ -1,8 +1,8 @@
 {{-- Caja actual (hoy): no depende de los filtros del reporte. Uso: <x-ui.situacion-actual /> --}}
 @php
     $disp = \App\Support\Caja::disponible();
-    $mini = \App\Support\Caja::minibus();
-    $son = \App\Support\Caja::sonido();
+    $cuentas = \App\Support\Caja::cuentas();
+    $porEntrar = (float) collect($cuentas)->sum('pendiente');
     $desg = \App\Support\Caja::deudaPersonalDesglose();
     $o = \App\Support\Caja::desglose();
     $debo = (float) $desg['realizada'];
@@ -12,8 +12,8 @@
             fn($q) => \App\Support\Caja::soloOcurridos($q->where('estado', '!=', 'Cancelado'), 'eventos'),
         )
         ->sum('saldo_pendiente');
-    // Lo que falta por entrar a los fondos del minibús y del sonido no es libre: se descuenta de lo que me deben
-    $resultado = $disp['disponible'] - $debo + $meDeben - (float) $mini['pendiente'] - (float) $son['pendiente'];
+    // Lo que falta por entrar a las cuentas aparte (minibús, sonido...) no es libre: se descuenta de lo que me deben
+    $resultado = $disp['disponible'] - $debo + $meDeben - $porEntrar;
     $bs = fn($n) => 'Bs ' . number_format((float) $n, 2);
 @endphp
 
@@ -31,14 +31,15 @@
             <div class="text-2xl tabular-nums leading-tight text-emerald-700 dark:text-emerald-400">
                 {{ $bs($disp['disponible']) }}</div>
             <div class="text-xs text-ink-secondary">Efectivo {{ number_format($disp['efectivo'], 2) }} - QR
-                {{ number_format($disp['qr'], 2) }}@if ($disp['minibus'] > 0)
-                    - minibús aparte {{ number_format($disp['minibus'], 2) }}
-                    @endif@if ($disp['sonido'] > 0)
-                        - sonido aparte {{ number_format($disp['sonido'], 2) }}
+                {{ number_format($disp['qr'], 2) }}@foreach ($disp['cuentas'] as $cu)
+                    @if ($cu['reservado'] > 0)
+                        - {{ $cu['nombre'] }} (aparte) {{ number_format($cu['reservado'], 2) }}
                     @endif
+                @endforeach
             </div>
             <div class="mt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
-                @foreach ([['Minibús', 'fa-van-shuttle', $mini, 'minibus'], ['Sonido', 'fa-volume-high', $son, 'sonido']] as [$nomF, $icF, $fF, $claveF])
+                @foreach ($cuentas as $fF)
+                    @php [$nomF, $icF, $claveF] = [$fF['nombre'], $fF['icono'], $fF['clave']]; @endphp
                     <details class="rounded-md border border-outline bg-surface-sunken px-2 py-1 group">
                         <summary class="list-none cursor-pointer">
                             <div class="flex items-center justify-between text-[11px] text-ink-secondary"><span><i
@@ -46,10 +47,14 @@
                                     class="fa-solid fa-chevron-down text-[9px] text-ink-muted transition-transform group-open:rotate-180"></i>
                             </div>
                             <div
-                                class="text-sm tabular-nums leading-tight {{ $fF['en_mano'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
-                                {{ $bs($fF['en_mano']) }}</div>
-                            <div class="text-[10px] text-ink-secondary">recibió {{ number_format($fF['entregado'], 0) }}
-                                - gastó {{ number_format($fF['gastado'], 0) }}</div>
+                                class="text-sm tabular-nums leading-tight {{ $fF['saldo'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
+                                {{ $bs($fF['saldo']) }}</div>
+                            <div class="text-[10px] text-ink-secondary">entró {{ number_format($fF['acumulado'], 0) }} -
+                                salió {{ number_format($fF['entregado'] + $fF['gastado'], 0) }}</div>
+                            <div class="text-[10px] text-ink-secondary">pagado {{ number_format($fF['entregado'], 0) }}
+                                (Efec. {{ number_format($fF['entregado_ef'], 0) }} - QR
+                                {{ number_format($fF['entregado_qr'], 0) }}) - gastos
+                                {{ number_format($fF['gastado'], 0) }}</div>
                         </summary>
                         <div class="mt-1 pt-1 border-t border-outline text-[11px] space-y-0.5">
                             @forelse (\App\Support\Caja::gastosFondo($claveF) as $g)
@@ -72,6 +77,11 @@
                     </details>
                 @endforeach
             </div>
+            <div class="mt-1.5 text-[11px] text-ink-secondary">Entre las {{ count($cuentas) + 1 }} cajas: <b
+                    class="tabular-nums text-ink-primary">{{ $bs($disp['dinero_total']) }}</b> (= lo que hay en caja;
+                libre {{ number_format($disp['disponible'], 2) }}@foreach ($disp['cuentas'] as $cu)
+                    + {{ $cu['nombre'] }} {{ number_format($cu['total'], 2) }}
+                @endforeach)</div>
             <details class="mt-1.5 text-xs text-ink-secondary">
                 <summary class="cursor-pointer text-rose-700 dark:text-rose-400">¿Cómo se calcula?</summary>
                 <div class="mt-1 space-y-0.5 tabular-nums">
@@ -94,22 +104,18 @@
                                 class="text-rose-700 dark:text-rose-400">− {{ number_format($o['fondo'], 2) }}</span>
                         </div>
                     @endif
-                    @if ($disp['minibus'] > 0)
-                        <div class="flex justify-between"><span>Fondo minibús (aparte)</span><span
-                                class="text-rose-700 dark:text-rose-400">−
-                                {{ number_format($disp['minibus'], 2) }}</span></div>
-                    @endif
-                    @if ($disp['sonido'] > 0)
-                        <div class="flex justify-between"><span>Fondo sonido (aparte)</span><span
-                                class="text-rose-700 dark:text-rose-400">−
-                                {{ number_format($disp['sonido'], 2) }}</span></div>
-                    @endif
+                    @foreach ($disp['cuentas'] as $cu)
+                        @if ($cu['reservado'] > 0)
+                            <div class="flex justify-between"><span>Cuenta aparte: {{ $cu['nombre'] }}</span><span
+                                    class="text-rose-700 dark:text-rose-400">−
+                                    {{ number_format($cu['reservado'], 2) }}</span></div>
+                        @endif
+                    @endforeach
                 </div>
             </details>
         </div>
 
         {{-- Si cobro y pago lo que ya se hizo --}}
-        @php $porEntrar = (float) $mini['pendiente'] + (float) $son['pendiente']; @endphp
         <div class="px-3 py-2 text-sm font-bold">
             <div class="text-xs text-ink-secondary mb-1">Si cobro y pago todo lo de los shows ya hechos</div>
             <div class="flex justify-between py-0.5"><span class="text-ink-secondary">Tengo en caja</span><span
@@ -120,7 +126,7 @@
             <div class="flex justify-between py-0.5"><span class="text-ink-secondary">- Debo al personal</span><span
                     class="tabular-nums text-amber-700 dark:text-amber-400">- {{ $bs($debo) }}</span></div>
             @if ($porEntrar > 0.001)
-                <div class="flex justify-between py-0.5"><span class="text-ink-secondary">- Es del minibús / sonido (de
+                <div class="flex justify-between py-0.5"><span class="text-ink-secondary">- Es de las cuentas aparte (de
                         lo que me deben)</span><span class="tabular-nums text-amber-700 dark:text-amber-400">-
                         {{ $bs($porEntrar) }}</span></div>
             @endif

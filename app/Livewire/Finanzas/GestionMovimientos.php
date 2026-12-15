@@ -39,6 +39,10 @@ class GestionMovimientos extends Component
     public $glosa = '';
     public $observaciones = '';
 
+    // Gasto de una cuenta aparte (minibús, sonido, sonidista...): sale de la plata de esa cuenta, no de la caja
+    public $modoCuenta = false;
+    public $cuenta = '';
+
     // Modal de Anulación
     public $modalAnularOpen = false;
     public $movimiento_a_anular_id = null;
@@ -225,24 +229,33 @@ class GestionMovimientos extends Component
         $this->contrato_id = '';
         $this->metodo_pago = 'EFECTIVO';
         $this->categoria = '';
+        $this->modoCuenta = false;
+        $this->cuenta = '';
 
         $this->modalOpen = true;
     }
 
-    // Gasto del minibús: se descuenta de su reserva
-    public function abrirModalMinibus()
+    // Gasto de una cuenta aparte: se descuenta de lo que esa cuenta recibió, no de la caja
+    public function abrirModalCuenta($clave = '')
     {
         $this->abrirModalCrear('EGRESO', 'OPERATIVO');
-        $this->categoria = \App\Support\Caja::MINIBUS_CATEGORIA;
+        $cuentas = \App\Support\Caja::cuentas();
+        $this->modoCuenta = true;
+        $this->cuenta = collect($cuentas)->contains('clave', $clave) ? $clave : ($cuentas[0]['clave'] ?? '');
+        $this->categoria = $this->categoriaDeCuenta($this->cuenta);
         $this->concepto = '';
     }
 
-    // Gasto del sonido: se descuenta de su reserva
-    public function abrirModalSonido()
+    public function updatedCuenta($clave)
     {
-        $this->abrirModalCrear('EGRESO', 'OPERATIVO');
-        $this->categoria = \App\Support\Caja::SONIDO_CATEGORIA;
-        $this->concepto = '';
+        $this->categoria = $this->categoriaDeCuenta($clave);
+    }
+
+    private function categoriaDeCuenta($clave): string
+    {
+        $c = collect(\App\Support\Caja::definirCuentas())->firstWhere('clave', $clave);
+
+        return $c['cat'] ?? 'Gasto de cuenta aparte';
     }
 
     public function updatedClasificacion($val)
@@ -267,6 +280,17 @@ class GestionMovimientos extends Component
         $this->categoria = trim($this->categoria);
         $this->concepto = trim((string) $this->concepto) ?: $this->categoria;
 
+        // Gasto de cuenta aparte: se guarda con la persona de esa cuenta (así se reconoce rápido y no baja la caja)
+        $cuentaPersonaId = null;
+        if ($this->modoCuenta) {
+            $c = collect(\App\Support\Caja::definirCuentas())->firstWhere('clave', $this->cuenta);
+            if (!$c) {
+                $this->addError('cuenta', 'Elige de qué cuenta es el gasto.');
+                return;
+            }
+            $cuentaPersonaId = $c['principal'];
+        }
+
         // El contrato se toma del evento al guardar (no depende de ningún evento de la pantalla)
         $contratoId = null;
         if ($this->clasificacion === 'EVENTO') {
@@ -274,11 +298,12 @@ class GestionMovimientos extends Component
             $contratoId = $evento && $evento->contrato ? $evento->contrato->id : null;
         }
 
-        DB::transaction(function () use ($contratoId) {
+        DB::transaction(function () use ($contratoId, $cuentaPersonaId) {
             $mov = MovimientoFinanciero::create([
                 'tipo' => $this->tipo,
                 'clasificacion' => $this->clasificacion,
                 'categoria' => $this->categoria,
+                'cuenta_persona_id' => $cuentaPersonaId,
                 'evento_id' => $this->clasificacion === 'EVENTO' ? $this->evento_id : null,
                 'contrato_id' => $contratoId,
                 'proveedor' => trim((string) $this->proveedor) ?: null,
@@ -437,6 +462,7 @@ class GestionMovimientos extends Component
             'eventosOptions' => $eventosOptions,
             'categoriasModal' => $categoriasModal,
             'caja' => $this->modalOpen ? \App\Support\Caja::saldos() : [],
+            'cuentasLista' => \App\Support\Caja::cuentas(),
         ])->layout('components.layouts.app', [
             'title' => 'Ingresos y Gastos - Mariachi León Guanajuato',
             'themed' => true,

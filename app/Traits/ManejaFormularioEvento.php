@@ -10,6 +10,7 @@ use App\Models\Contrato;
 use Illuminate\Support\Str;
 use App\Models\MusicoPersonal;
 use App\Models\EventoParticipante;
+use App\Models\EquipoGuardado;
 use App\Models\DistribucionEconomica;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +60,9 @@ trait ManejaFormularioEvento
     // Cada item: persona_id, nombre_completo, funcion, monto_asignado, modalidad, ...
     // =========================================================================
     public $participantesSugeridos = [];
+
+    // Nombre para guardar el equipo armado (ej. "Oficiales", "Reemplazos")
+    public $equipo_nombre = '';
 
 
     protected function rules()
@@ -178,6 +182,7 @@ trait ManejaFormularioEvento
             'isEdit',
             'eventoTieneContrato',
             'participantesSugeridos',
+            'equipo_nombre',
             'contrato_opcion',
             'monto_contrato',
             'adelanto',
@@ -499,6 +504,100 @@ trait ManejaFormularioEvento
             array_splice($this->participantesSugeridos, $index, 1);
         } else {
             $this->participantesSugeridos[$index]['incluido'] = false;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // EQUIPOS GUARDADOS (ej. "Oficiales", "Reemplazos"): se cargan con un toque al armar un evento.
+    // No cambian cómo se guarda el evento: solo llenan la lista del equipo que ya está en pantalla.
+    // ---------------------------------------------------------------------
+
+    public function guardarEquipo()
+    {
+        $nombre = trim((string) $this->equipo_nombre);
+        if ($nombre === '' || mb_strlen($nombre) > 60) {
+            $this->addError('equipo_nombre', 'Escribe un nombre para el equipo (hasta 60 letras).');
+            return;
+        }
+
+        $integrantes = [];
+        foreach ($this->participantesSugeridos as $p) {
+            if (empty($p['incluido'])) {
+                continue;
+            }
+            $m = $p['monto_asignado'] ?? 0;
+            $integrantes[] = [
+                'persona_id' => (int) $p['persona_id'],
+                'monto' => is_numeric($m) ? min(max((float) $m, 0), 99999) : 0,
+            ];
+        }
+        if (!$integrantes) {
+            $this->addError('equipo_nombre', 'Primero arma el equipo del evento.');
+            return;
+        }
+
+        try {
+            $existente = EquipoGuardado::whereRaw('LOWER(nombre) = ?', [mb_strtolower($nombre)])->first();
+            if ($existente) {
+                $existente->update(['integrantes' => $integrantes]);
+                $msg = 'Equipo "' . $existente->nombre . '" actualizado.';
+            } else {
+                EquipoGuardado::create(['nombre' => $nombre, 'integrantes' => $integrantes, 'user_id' => Auth::id()]);
+                $msg = 'Equipo "' . $nombre . '" guardado.';
+            }
+        } catch (\Throwable $e) {
+            report($e);
+            $this->addError('equipo_nombre', 'No se pudo guardar el equipo. Falta actualizar la base de datos (php artisan migrate).');
+            return;
+        }
+
+        $this->resetErrorBag('equipo_nombre');
+        $this->equipo_nombre = '';
+        session()->flash('equipo_ok', $msg);
+        $this->dispatch('equipo-guardado');
+    }
+
+    public function cargarEquipo($id)
+    {
+        if ($this->isEdit) {
+            session()->flash('participante_error', 'Los equipos guardados se cargan al crear un evento nuevo.');
+            return;
+        }
+        $eq = EquipoGuardado::find($id);
+        if (!$eq) {
+            return;
+        }
+
+        $integrantes = collect($eq->integrantes ?? []);
+        $personas = MusicoPersonal::whereIn('id', $integrantes->pluck('persona_id'))->get()->keyBy('id');
+        $lista = [];
+        $saltados = [];
+        foreach ($integrantes as $i) {
+            $p = $personas[$i['persona_id']] ?? null;
+            if (!$p || $p->estado !== 'Activo') {
+                $saltados[] = $p->nombre_completo ?? 'una persona que ya no existe';
+                continue;
+            }
+            $lista[] = $this->itemDesdePersona($p, (float) ($i['monto'] ?? 0));
+        }
+
+        $this->participantesSugeridos = $lista;
+        $this->tarifa_musico = '';
+        $this->tarifa_dueno = '';
+        $this->completarTarifasVisibles();
+        $this->resetErrorBag('participantes');
+        session()->forget('participante_error');
+        session()->flash('equipo_ok', 'Equipo "' . $eq->nombre . '" cargado.'
+            . ($saltados ? ' No se agregó (inactivo): ' . implode(', ', $saltados) . '.' : ''));
+    }
+
+    public function borrarEquipo($id)
+    {
+        $eq = EquipoGuardado::find($id);
+        if ($eq) {
+            $nombre = $eq->nombre;
+            $eq->delete();
+            session()->flash('equipo_ok', 'Equipo "' . $nombre . '" borrado.');
         }
     }
 
@@ -957,10 +1056,18 @@ trait ManejaFormularioEvento
         $clientes = Cliente::where('estado', 'Activo')->orderBy('nombre_completo', 'asc')->get();
         $servicios = Servicio::where('activo', true)->orderBy('nombre', 'asc')->get();
         $personasDisponibles = collect();
+        $equiposGuardados = collect();
         $precioReferencia = 0.0;
 
         if ($this->modalOpen) {
             $personasDisponibles = MusicoPersonal::where('estado', 'Activo')->orderBy('nombre_completo', 'asc')->get();
+
+            // Equipos guardados (si todavía no se hizo la actualización de la base, simplemente no hay)
+            try {
+                $equiposGuardados = EquipoGuardado::orderBy('nombre')->get();
+            } catch (\Throwable $e) {
+                $equiposGuardados = collect();
+            }
 
             // Precio de referencia: monto del contrato si existe, si no el precio del servicio
             $contratoRef = $this->evento_id ? optional(Evento::with('contrato')->find($this->evento_id))->contrato : null;
@@ -977,6 +1084,7 @@ trait ManejaFormularioEvento
             'clientes' => $clientes,
             'servicios' => $servicios,
             'personasDisponibles' => $personasDisponibles,
+            'equiposGuardados' => $equiposGuardados,
             'precioReferencia' => $precioReferencia,
         ];
     }

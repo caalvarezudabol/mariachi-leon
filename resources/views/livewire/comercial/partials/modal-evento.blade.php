@@ -543,7 +543,8 @@ border-outline
                             aparece el equipo con su pago calculado.</span>
                     </div>
                 @else
-                    <div class="pt-2 border-t border-outline space-y-2" x-data="{ agregar: false }">
+                    <div class="pt-2 border-t border-outline space-y-2" x-data="{ agregar: false, eq: false, gu: false }"
+                        x-on:equipo-guardado.window="gu = false">
                         <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                             <h4 class="text-sm font-bold text-ink-primary flex items-center gap-2 shrink-0">
                                 <i class="fa-solid fa-users text-gold-600 dark:text-gold-400"></i>
@@ -557,6 +558,60 @@ border-outline
                                     <i class="fa-solid text-[10px]" :class="agregar ? 'fa-minus' : 'fa-plus'"></i>
                                     <span>Agregar <span
                                             class="opacity-70">({{ $disponiblesEquipo->count() }})</span></span>
+                                </button>
+                            @endif
+
+                            {{-- Equipos guardados: cargar uno con un toque o guardar el que está armado --}}
+                            @php $equiposLista = $equiposGuardados ?? collect(); @endphp
+                            @unless ($isEdit)
+                                <div class="relative" @click.outside="eq = false">
+                                    <button type="button" @click="eq = !eq"
+                                        class="text-xs font-semibold text-gold-600 dark:text-gold-400 hover:underline flex items-center gap-1">
+                                        <i class="fa-solid fa-people-group text-[10px]"></i>
+                                        <span>Cargar equipo</span>
+                                        <span class="opacity-70">({{ $equiposLista->count() }})</span>
+                                    </button>
+                                    <div x-show="eq" x-cloak
+                                        class="absolute left-0 top-full mt-1 z-30 w-72 max-h-64 overflow-y-auto rounded-xl border border-outline bg-surface-card shadow-xl divide-y divide-outline">
+                                        @forelse ($equiposLista as $eqp)
+                                            @php
+                                                $intEq = collect($eqp->integrantes ?? []);
+                                            @endphp
+                                            <div class="flex items-center" x-data="{ ask: false }"
+                                                wire:key="eqp-{{ $eqp->id }}">
+                                                <button type="button" wire:click="cargarEquipo({{ $eqp->id }})"
+                                                    @click="eq = false"
+                                                    class="flex-1 min-w-0 text-left px-3 py-2 hover:bg-surface-hover">
+                                                    <span
+                                                        class="block text-sm font-semibold text-ink-primary truncate">{{ $eqp->nombre }}</span>
+                                                    <span class="block text-[11px] text-ink-muted">{{ $intEq->count() }}
+                                                        personas - Bs
+                                                        {{ number_format((float) $intEq->sum('monto'), 0) }}</span>
+                                                </button>
+                                                <button type="button" x-show="!ask" @click.stop="ask = true"
+                                                    class="w-8 h-8 shrink-0 flex items-center justify-center text-ink-muted hover:text-rose-600"
+                                                    title="Borrar este equipo">
+                                                    <i class="fa-solid fa-xmark"></i>
+                                                </button>
+                                                <button type="button" x-show="ask" x-cloak
+                                                    wire:click="borrarEquipo({{ $eqp->id }})"
+                                                    class="mr-2 px-2 h-7 shrink-0 rounded-md bg-rose-600 text-white text-[11px] font-semibold">
+                                                    Borrar
+                                                </button>
+                                            </div>
+                                        @empty
+                                            <div class="px-3 py-2 text-xs text-ink-muted">Todavía no hay equipos guardados.
+                                                Arma el equipo y usa "Guardar equipo".</div>
+                                        @endforelse
+                                    </div>
+                                </div>
+                            @endunless
+
+                            @if ($incluidosEquipo->count() > 0)
+                                <button type="button" @click="gu = !gu"
+                                    class="text-xs font-semibold text-gold-600 dark:text-gold-400 hover:underline flex items-center gap-1">
+                                    <i class="fa-solid fa-floppy-disk text-[10px]"></i>
+                                    <span>Guardar equipo</span>
                                 </button>
                             @endif
 
@@ -594,6 +649,32 @@ border-outline
                                 </div>
                             @endif
                         </div>
+
+                        <div x-show="gu" x-cloak
+                            class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-gold-500/40 bg-gold-500/5 px-2 py-1.5">
+                            <span class="text-[11px] font-bold text-gold-700 dark:text-gold-400">Nombre del
+                                equipo:</span>
+                            <input type="text" wire:model="equipo_nombre" maxlength="60"
+                                placeholder="Ej: Oficiales" @keydown.enter.prevent="$wire.guardarEquipo()"
+                                class="h-7 w-44 px-2 bg-surface-sunken border border-outline rounded-md text-[13px] text-ink-primary focus:border-gold-500 focus:outline-none">
+                            <button type="button" wire:click="guardarEquipo"
+                                class="h-7 px-2.5 rounded-md border border-gold-500 bg-gold-500/10 text-ink-primary text-xs font-semibold hover:bg-gold-500/20">
+                                <i class="fa-solid fa-check"></i><span class="ml-1">Guardar</span>
+                            </button>
+                            <span class="text-[11px] text-ink-muted">Guarda a las {{ $incluidosEquipo->count() }}
+                                personas con sus montos. Si ya existe, lo actualiza.</span>
+                            @error('equipo_nombre')
+                                <span class="w-full text-xs text-rose-500 font-semibold">{{ $message }}</span>
+                            @enderror
+                        </div>
+
+                        @if (session()->has('equipo_ok'))
+                            <div
+                                class="px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-2">
+                                <i class="fa-solid fa-circle-check"></i>
+                                <span>{{ session('equipo_ok') }}</span>
+                            </div>
+                        @endif
 
                         @if (session()->has('participante_error'))
                             <div

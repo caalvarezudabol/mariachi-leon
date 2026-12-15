@@ -78,17 +78,11 @@
                     <span class="hidden sm:inline">Nuevo gasto</span>
                     <span class="sm:hidden">Gasto</span>
                 </button>
-                <button type="button" wire:click="abrirModalMinibus"
+                <button type="button" wire:click="abrirModalCuenta"
                     class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-outline bg-surface-card hover:bg-surface-sunken text-ink-primary text-sm font-semibold transition-colors">
-                    <i class="fa-solid fa-van-shuttle text-xs text-gold-600 dark:text-gold-400"></i>
-                    <span class="hidden sm:inline">Gasto minibús</span>
-                    <span class="sm:hidden">Mini</span>
-                </button>
-                <button type="button" wire:click="abrirModalSonido"
-                    class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-outline bg-surface-card hover:bg-surface-sunken text-ink-primary text-sm font-semibold transition-colors">
-                    <i class="fa-solid fa-volume-high text-xs text-violet-600 dark:text-violet-400"></i>
-                    <span class="hidden sm:inline">Gasto sonido</span>
-                    <span class="sm:hidden">Sonido</span>
+                    <i class="fa-solid fa-wallet text-xs text-gold-600 dark:text-gold-400"></i>
+                    <span class="hidden sm:inline">Gasto de cuenta</span>
+                    <span class="sm:hidden">Cuenta</span>
                 </button>
                 <x-ui.action-menu>
                     <x-ui.action-menu-item icon="fa-solid fa-file-pdf" target="_blank"
@@ -109,55 +103,26 @@
                 $cajaD = \App\Support\Caja::disponible();
                 $debePers = (float) \App\Support\Caja::deudaPersonalDesglose()['realizada'];
                 $bsM = fn($n) => 'Bs ' . number_format((float) $n, 2);
-                $fondos = [
-                    [
-                        'nombre' => 'Minibús',
-                        'icono' => 'fa-van-shuttle',
-                        'color' => 'text-gold-600 dark:text-gold-400',
-                        'f' => \App\Support\Caja::minibus(),
-                        'cat' => \App\Support\Caja::MINIBUS_CATEGORIA,
-                        'like' => '%mini%',
-                        'boton' => 'Gasto minibús',
-                    ],
-                    [
-                        'nombre' => 'Sonido',
-                        'icono' => 'fa-volume-high',
-                        'color' => 'text-violet-600 dark:text-violet-400',
-                        'f' => \App\Support\Caja::sonido(),
-                        'cat' => \App\Support\Caja::SONIDO_CATEGORIA,
-                        'like' => null,
-                        'boton' => 'Gasto sonido',
-                    ],
-                ];
             @endphp
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2 items-start">
-                {{-- Caja: referencia de cuánto hay --}}
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 mb-2 items-start">
+                {{-- Caja general: lo libre de la casa (lo de las otras cuentas va aparte) --}}
                 <div class="rounded-lg border-2 border-rose-500/60 bg-rose-500/5 px-3 py-1.5">
                     <div class="text-[11px] font-bold text-rose-700 dark:text-rose-400"><i
-                            class="fa-solid fa-cash-register mr-1"></i>Caja actual</div>
+                            class="fa-solid fa-cash-register mr-1"></i>Caja general (libre)</div>
                     <div class="text-lg font-bold leading-tight tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {{ $bsM($cajaD['caja']) }}</div>
-                    <div class="text-[11px] font-bold text-ink-secondary">Efec.
-                        {{ number_format($cajaD['efectivo'], 0) }} - QR {{ number_format($cajaD['qr'], 0) }}</div>
-                    <div class="text-[11px] font-bold text-ink-secondary">Debo al personal
+                        {{ $bsM($cajaD['disponible']) }}</div>
+                    <div class="text-[11px] font-bold text-ink-secondary">En caja
+                        {{ number_format($cajaD['caja'], 0) }}: Efec. {{ number_format($cajaD['efectivo'], 0) }} - QR
+                        {{ number_format($cajaD['qr'], 0) }}</div>
+                    <div class="text-[11px] font-bold text-ink-secondary">Apartado para las cuentas
+                        {{ number_format($cajaD['reservado'], 0) }} - debo al personal
                         {{ number_format($debePers, 0) }}</div>
                 </div>
 
-                @foreach ($fondos as $fd)
+                @foreach ($cuentasLista as $fd)
                     @php
-                        $mini = $fd['f'];
-                        $gastosMini = \App\Models\MovimientoFinanciero::valido()
-                            ->egresos()
-                            // Mismos gastos que se suman en el fondo: su categoría y, en el minibús, los antiguos que dicen "mini" en el concepto
-                            ->where(
-                                fn($q) => $fd['like']
-                                    ? $q->where('categoria', $fd['cat'])->orWhere('concepto', 'like', $fd['like'])
-                                    : $q->where('categoria', $fd['cat']),
-                            )
-                            ->orderByDesc('fecha')
-                            ->orderByDesc('id')
-                            ->limit(8)
-                            ->get();
+                        $mini = $fd;
+                        $gastosMini = \App\Support\Caja::gastosFondo($fd['clave']);
                     @endphp
                     <details class="rounded-lg border border-outline bg-surface-card px-3 py-1.5 group">
                         <summary class="list-none cursor-pointer">
@@ -169,17 +134,19 @@
                                     class="fa-solid fa-chevron-down text-[9px] text-ink-muted transition-transform group-open:rotate-180"></i>
                             </div>
                             <div
-                                class="text-lg font-bold leading-tight tabular-nums {{ $mini['en_mano'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
-                                {{ $bsM($mini['en_mano']) }}</div>
-                            <div class="text-[11px] font-bold text-ink-secondary">Saldo: recibió
-                                {{ number_format($mini['entregado'], 0) }} - gastó
-                                {{ number_format($mini['gastado'], 0) }}</div>
+                                class="text-lg font-bold leading-tight tabular-nums {{ $mini['saldo'] >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
+                                {{ $bsM($mini['saldo']) }}</div>
                             <div class="text-[11px] font-bold text-ink-secondary">Entró
                                 {{ number_format($mini['acumulado'], 0) }} - salió
                                 {{ number_format($mini['gastado'] + $mini['entregado'], 0) }}@if ($mini['pendiente'] > 0)
-                                    - por entrar {{ number_format($mini['pendiente'], 0) }}
+                                    - falta que entre {{ number_format($mini['pendiente'], 0) }}
                                 @endif
                             </div>
+                            <div class="text-[11px] font-bold text-ink-secondary">Pagado
+                                {{ number_format($mini['entregado'], 0) }} (Efec.
+                                {{ number_format($mini['entregado_ef'], 0) }} - QR
+                                {{ number_format($mini['entregado_qr'], 0) }}) - gastos
+                                {{ number_format($mini['gastado'], 0) }}</div>
                         </summary>
                         <div class="mt-1.5 pt-1.5 border-t border-outline text-[11px] space-y-0.5">
                             <div class="flex justify-between"><span class="text-ink-secondary">Gastos</span><b
@@ -197,12 +164,20 @@
                                         {{ number_format($g->monto, 2) }}</b>
                                 </div>
                             @empty
-                                <div class="text-ink-muted">Sin gastos todavía. Usa "{{ $fd['boton'] }}".</div>
+                                <div class="text-ink-muted">Sin gastos todavía. Usa "Gasto de cuenta".</div>
                             @endforelse
                         </div>
                     </details>
                 @endforeach
             </div>
+            <div class="mb-2 text-xs font-bold text-ink-secondary">Entre las {{ count($cuentasLista) + 1 }} cajas:
+                <span
+                    class="tabular-nums text-sm text-emerald-700 dark:text-emerald-400">{{ $bsM($cajaD['dinero_total']) }}</span>
+                <span class="font-normal">(= lo que hay en caja) = general {{ number_format($cajaD['disponible'], 2) }}
+                    @foreach ($cuentasLista as $fdT)
+                        + {{ $fdT['nombre'] }} {{ number_format($cajaD['cuentas'][$fdT['clave']]['total'] ?? 0, 2) }}
+                    @endforeach
+                </span></div>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 text-xs">
                 <span class="text-ink-secondary">Egresos <b
                         class="tabular-nums text-sm text-rose-700 dark:text-rose-400">Bs
@@ -438,9 +413,32 @@
             $btnOff = 'border-outline bg-surface-card text-ink-secondary hover:border-gold-500/50';
         @endphp
         <form wire:submit.prevent="guardarMovimiento">
-            <x-ui.modal :icon="$esIngreso ? 'fa-solid fa-arrow-down-long' : 'fa-solid fa-receipt'" :title="$esIngreso ? 'Ingreso extra' : 'Nuevo gasto'" maxWidth="max-w-lg" onClose="cerrarModal">
+            <x-ui.modal :icon="$modoCuenta
+                ? 'fa-solid fa-wallet'
+                : ($esIngreso
+                    ? 'fa-solid fa-arrow-down-long'
+                    : 'fa-solid fa-receipt')" :title="$modoCuenta ? 'Gasto de cuenta' : ($esIngreso ? 'Ingreso extra' : 'Nuevo gasto')" maxWidth="max-w-lg" onClose="cerrarModal">
 
                 <div class="px-5 py-4 space-y-3.5">
+
+                    {{-- Cuenta aparte (minibús, sonido, sonidista...) --}}
+                    @if ($modoCuenta)
+                        <div>
+                            <label class="{{ $lbl }}">Cuenta:</label>
+                            <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                @foreach ($cuentasLista as $cu)
+                                    <button type="button" wire:click="$set('cuenta','{{ $cu['clave'] }}')"
+                                        class="h-10 px-2 rounded-lg border text-sm font-semibold transition-colors truncate {{ $cuenta === $cu['clave'] ? $btnOn : $btnOff }}">
+                                        <i
+                                            class="fa-solid {{ $cu['icono'] }} text-xs mr-1 {{ $cu['color'] }}"></i>{{ $cu['nombre'] }}
+                                    </button>
+                                @endforeach
+                            </div>
+                            @error('cuenta')
+                                <span class="text-xs text-rose-400 mt-1 block">{{ $message }}</span>
+                            @enderror
+                        </div>
+                    @endif
 
                     {{-- Monto + método --}}
                     <div class="grid grid-cols-2 gap-3">
@@ -463,14 +461,18 @@
                                     class="h-10 rounded-lg border text-sm font-semibold transition-colors {{ $metodo_pago === 'QR' ? $btnOn : $btnOff }}">QR</button>
                             </div>
                             @php
-                                $cajaMetodo = (float) ($caja[$metodo_pago === 'QR' ? 'QR' : 'Efectivo'] ?? 0);
+                                $cuentaSel = $modoCuenta ? collect($cuentasLista)->firstWhere('clave', $cuenta) : null;
+                                $cajaMetodo = $cuentaSel
+                                    ? (float) ($cuentaSel['en_mano_' . ($metodo_pago === 'QR' ? 'qr' : 'ef')] ?? 0)
+                                    : (float) ($caja[$metodo_pago === 'QR' ? 'QR' : 'Efectivo'] ?? 0);
                                 $montoNum = is_numeric($monto) ? (float) $monto : 0;
                                 $sobra = $cajaMetodo - $montoNum;
                             @endphp
                             @if (!$esIngreso)
                                 <p
                                     class="text-xs mt-1 {{ $sobra < 0 ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-ink-secondary' }}">
-                                    Caja {{ $metodo_pago === 'QR' ? 'QR' : 'efectivo' }}: Bs
+                                    {{ $modoCuenta ? 'Tiene en la cuenta' : 'Caja' }}
+                                    {{ $metodo_pago === 'QR' ? 'QR' : 'efectivo' }}: Bs
                                     {{ number_format($cajaMetodo, 2) }}@if ($montoNum > 0 && $sobra < 0)
                                         - no alcanza
                                     @endif
@@ -480,7 +482,7 @@
                     </div>
 
                     {{-- Gasto general o de un show --}}
-                    @if (!$esIngreso)
+                    @if (!$esIngreso && !$modoCuenta)
                         <div>
                             <div class="grid grid-cols-2 gap-1.5">
                                 <button type="button" wire:click="$set('clasificacion','OPERATIVO')"
@@ -501,43 +503,45 @@
                         </div>
                     @endif
 
-                    {{-- Categoría: buscar o escribir una nueva --}}
-                    <div wire:key="cat-{{ $tipo }}-{{ $clasificacion }}" class="relative"
-                        x-data="{
-                            q: $wire.entangle('categoria'),
-                            open: false,
-                            opts: @js($categoriasModal),
-                            get lista() { const t = (this.q || '').toLowerCase().trim(); return t ? this.opts.filter(o => o.toLowerCase().includes(t)) : this.opts },
-                            get nueva() { const t = (this.q || '').trim(); return t !== '' && !this.opts.some(o => o.toLowerCase() === t.toLowerCase()) }
-                        }" @click.outside="open = false">
-                        <label class="{{ $lbl }}">Categoría: <span
-                                class="text-rose-500 font-black text-base leading-none">*</span></label>
-                        <div class="relative">
-                            <i
-                                class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted text-xs"></i>
-                            <input type="text" x-model="q" @focus="open = true" @input="open = true"
-                                @keydown.escape="open = false" @keydown.enter.prevent="open = false"
-                                autocomplete="off" placeholder="Buscar o escribir una nueva..."
-                                class="{{ $campo }} !pl-8">
+                    {{-- Categoría: buscar o escribir una nueva (en una cuenta aparte va sola) --}}
+                    @unless ($modoCuenta)
+                        <div wire:key="cat-{{ $tipo }}-{{ $clasificacion }}" class="relative"
+                            x-data="{
+                                q: $wire.entangle('categoria'),
+                                open: false,
+                                opts: @js($categoriasModal),
+                                get lista() { const t = (this.q || '').toLowerCase().trim(); return t ? this.opts.filter(o => o.toLowerCase().includes(t)) : this.opts },
+                                get nueva() { const t = (this.q || '').trim(); return t !== '' && !this.opts.some(o => o.toLowerCase() === t.toLowerCase()) }
+                            }" @click.outside="open = false">
+                            <label class="{{ $lbl }}">Categoría: <span
+                                    class="text-rose-500 font-black text-base leading-none">*</span></label>
+                            <div class="relative">
+                                <i
+                                    class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted text-xs"></i>
+                                <input type="text" x-model="q" @focus="open = true" @input="open = true"
+                                    @keydown.escape="open = false" @keydown.enter.prevent="open = false"
+                                    autocomplete="off" placeholder="Buscar o escribir una nueva..."
+                                    class="{{ $campo }} !pl-8">
+                            </div>
+                            <div x-show="open" x-cloak
+                                class="mt-1 max-h-44 overflow-y-auto rounded-lg border border-outline bg-surface-card divide-y divide-outline">
+                                <template x-for="o in lista" :key="o">
+                                    <button type="button" @click="q = o; open = false"
+                                        class="w-full text-left px-3 py-2 text-sm text-ink-primary hover:bg-surface-hover"
+                                        x-text="o"></button>
+                                </template>
+                                <button type="button" x-show="nueva" @click="open = false"
+                                    class="w-full text-left px-3 py-2 text-sm font-semibold text-gold-700 dark:text-gold-400 hover:bg-surface-hover border-t border-outline">
+                                    <i class="fa-solid fa-plus text-xs"></i> Crear "<span x-text="q"></span>"
+                                </button>
+                                <div x-show="lista.length === 0 && !nueva" class="px-3 py-2 text-sm text-ink-secondary">
+                                    Escribe para crear una categoría</div>
+                            </div>
+                            @error('categoria')
+                                <span class="text-xs text-rose-400 mt-1 block">{{ $message }}</span>
+                            @enderror
                         </div>
-                        <div x-show="open" x-cloak
-                            class="mt-1 max-h-44 overflow-y-auto rounded-lg border border-outline bg-surface-card divide-y divide-outline">
-                            <template x-for="o in lista" :key="o">
-                                <button type="button" @click="q = o; open = false"
-                                    class="w-full text-left px-3 py-2 text-sm text-ink-primary hover:bg-surface-hover"
-                                    x-text="o"></button>
-                            </template>
-                            <button type="button" x-show="nueva" @click="open = false"
-                                class="w-full text-left px-3 py-2 text-sm font-semibold text-gold-700 dark:text-gold-400 hover:bg-surface-hover border-t border-outline">
-                                <i class="fa-solid fa-plus text-xs"></i> Crear "<span x-text="q"></span>"
-                            </button>
-                            <div x-show="lista.length === 0 && !nueva" class="px-3 py-2 text-sm text-ink-secondary">
-                                Escribe para crear una categoría</div>
-                        </div>
-                        @error('categoria')
-                            <span class="text-xs text-rose-400 mt-1 block">{{ $message }}</span>
-                        @enderror
-                    </div>
+                    @endunless
 
                     {{-- Detalle + fecha --}}
                     <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">

@@ -54,8 +54,7 @@ class Caja
             ->whereBetween('fecha', [$ini->toDateString(), $fin->toDateString()])->sum('monto');
         $personal = (float) PagoParticipante::where('estado', 'Valido')->whereRaw(self::fechaPagoSql() . ' BETWEEN ? AND ?', [$desdeP, $hastaP])
             ->sum(DB::raw('monto - COALESCE(aporte_fondo, 0)'));
-        $gastos = (float) MovimientoFinanciero::valido()->egresos()
-            ->where(fn($q) => $q->whereNull('categoria')->orWhereNotIn('categoria', [self::MINIBUS_CATEGORIA, self::SONIDO_CATEGORIA]))
+        $gastos = (float) self::sinGastosDeFondos(MovimientoFinanciero::valido()->egresos())
             ->whereBetween('fecha', [$ini->toDateString(), $fin->toDateString()])->sum('monto');
 
         // Por método (todo lo que no es efectivo cuenta como QR/banco)
@@ -70,8 +69,7 @@ class Caja
         $iExtra = $porMetodo(MovimientoFinanciero::valido()->where('tipo', 'INGRESO')
             ->whereBetween('fecha', [$ini->toDateString(), $fin->toDateString()]), 'metodo_pago');
         $ePers = $porMetodo(PagoParticipante::where('estado', 'Valido')->whereRaw(self::fechaPagoSql() . ' BETWEEN ? AND ?', [$desdeP, $hastaP]), 'metodo_pago', 'monto - COALESCE(aporte_fondo, 0)');
-        $eGas = $porMetodo(MovimientoFinanciero::valido()->egresos()
-            ->where(fn($q) => $q->whereNull('categoria')->orWhereNotIn('categoria', [self::MINIBUS_CATEGORIA, self::SONIDO_CATEGORIA]))
+        $eGas = $porMetodo(self::sinGastosDeFondos(MovimientoFinanciero::valido()->egresos())
             ->whereBetween('fecha', [$ini->toDateString(), $fin->toDateString()]), 'metodo_pago');
 
         return [
@@ -107,9 +105,74 @@ class Caja
     {
         return $query->whereRaw(
             "NOT EXISTS (SELECT 1 FROM musicos_personal mp JOIN eventos ev ON ev.id = {$ep}.evento_id "
-                . "WHERE mp.id = {$ep}.persona_id AND mp.tipo IN ('Transporte', 'Sonido') AND ev.fecha_evento >= ?)",
+                . "WHERE mp.id = {$ep}.persona_id AND (mp.tipo IN ('Transporte', 'Sonido') OR mp.cuenta_aparte = 1) AND ev.fecha_evento >= ?)",
             [self::MINIBUS_DESDE]
         );
+    }
+
+    /**
+     * Cuentas aparte: el minibús (personal tipo Transporte), el sonido (tipo Sonido) y cada persona marcada
+     * "Maneja cuenta aparte" (ej. el sonidista). Solo define quién es cada una; los números salen de fondo().
+     */
+    public static function definirCuentas(): array
+    {
+        $personas = MusicoPersonal::query()
+            ->where(fn($q) => $q->whereIn('tipo', self::TIPOS_FONDO)->orWhere('cuenta_aparte', 1))
+            ->orderBy('id')->get(['id', 'nombre_completo', 'tipo']);
+
+        $grupos = [];
+        foreach ($personas as $p) {
+            $k = $p->tipo === 'Transporte' ? 'minibus' : ($p->tipo === 'Sonido' ? 'sonido' : 'p' . $p->id);
+            $grupos[$k][] = $p;
+        }
+
+        $out = [];
+        $orden = array_values(array_unique(array_merge(['minibus', 'sonido'], array_keys($grupos))));
+        foreach ($orden as $k) {
+            $ps = $grupos[$k] ?? [];
+            if (!$ps) {
+                continue;
+            }
+            $ids = array_map(fn($p) => (int) $p->id, $ps);
+            $unico = count($ps) === 1 ? $ps[0]->nombre_completo : null;
+            if ($k === 'minibus') {
+                $c = ['nombre' => 'Minibús', 'icono' => 'fa-van-shuttle', 'color' => 'text-gold-600 dark:text-gold-400', 'cat' => self::MINIBUS_CATEGORIA, 'like' => '%mini%'];
+            } elseif ($k === 'sonido') {
+                $c = ['nombre' => $unico ?: 'Sonido', 'icono' => 'fa-volume-high', 'color' => 'text-violet-600 dark:text-violet-400', 'cat' => self::SONIDO_CATEGORIA, 'like' => null];
+            } else {
+                $c = ['nombre' => $unico, 'icono' => 'fa-microphone-lines', 'color' => 'text-sky-600 dark:text-sky-400', 'cat' => null, 'like' => null];
+            }
+            $out[] = ['clave' => $k, 'ids' => $ids, 'principal' => $ids[0]] + $c;
+        }
+
+        return $out;
+    }
+
+    /** Todas las cuentas aparte con sus números (efectivo y QR por separado). Se calcula una sola vez por pedido. */
+    public static function cuentas(?string $desde = null, ?string $hasta = null): array
+    {
+        static $memo = [];
+        $key = ($desde ?? '') . '|' . ($hasta ?? '');
+        if (!isset($memo[$key])) {
+            $memo[$key] = array_map(
+                fn($c) => $c + self::fondo($c['ids'], $c['cat'], $c['like'], $desde, $hasta),
+                self::definirCuentas()
+            );
+        }
+
+        return $memo[$key];
+    }
+
+    /** Una cuenta por su clave ('minibus', 'sonido' o 'p<id>'); ceros si no existe. */
+    public static function cuenta(string $clave, ?string $desde = null, ?string $hasta = null): array
+    {
+        foreach (self::cuentas($desde, $hasta) as $c) {
+            if ($c['clave'] === $clave) {
+                return $c;
+            }
+        }
+
+        return ['clave' => $clave, 'nombre' => '', 'ids' => []] + self::fondo([], null, null, $desde, $hasta);
     }
 
     /**
@@ -120,38 +183,68 @@ class Caja
      */
     public static function minibus(?string $desde = null, ?string $hasta = null): array
     {
-        return self::fondo('Transporte', self::MINIBUS_CATEGORIA, '%mini%', $desde, $hasta);
+        return self::cuenta('minibus', $desde, $hasta);
     }
 
-    /** Fondo Sonido: igual que el minibús, para el personal tipo Sonido. Sus gastos son solo los de su categoría. */
+    /** Fondo Sonido: igual que el minibús, para el personal tipo Sonido. */
     public static function sonido(?string $desde = null, ?string $hasta = null): array
     {
-        return self::fondo('Sonido', self::SONIDO_CATEGORIA, null, $desde, $hasta);
+        return self::cuenta('sonido', $desde, $hasta);
     }
 
-    /** Últimos gastos de un fondo ('minibus' o 'sonido'): los mismos que se restan en su saldo. */
+    /** Condición de los gastos de una cuenta: los marcados con su persona y los antiguos que se reconocían por categoría. */
+    private static function gastosDeCuenta($q, array $ids, ?string $categoria, ?string $like)
+    {
+        return $q->where(function ($w) use ($ids, $categoria, $like) {
+            $w->whereIn('cuenta_persona_id', $ids ?: [0]);
+            if ($categoria) {
+                $w->orWhere(fn($v) => $v->whereNull('cuenta_persona_id')->where(
+                    fn($x) => $like ? $x->where('categoria', $categoria)->orWhere('concepto', 'like', $like) : $x->where('categoria', $categoria)
+                ));
+            }
+        });
+    }
+
+    /** Últimos gastos de una cuenta ('minibus', 'sonido' o 'p<id>'): los mismos que se restan en su saldo. */
     public static function gastosFondo(string $clave, int $limite = 8)
     {
-        $esMini = $clave === 'minibus';
-        $categoria = $esMini ? self::MINIBUS_CATEGORIA : self::SONIDO_CATEGORIA;
+        $c = collect(self::definirCuentas())->firstWhere('clave', $clave);
+        if (!$c) {
+            return collect();
+        }
 
-        return MovimientoFinanciero::valido()->egresos()
-            ->where(fn($q) => $esMini
-                ? $q->where('categoria', $categoria)->orWhere('concepto', 'like', '%mini%')
-                : $q->where('categoria', $categoria))
+        return self::gastosDeCuenta(MovimientoFinanciero::valido()->egresos(), $c['ids'], $c['cat'], $c['like'])
             ->orderByDesc('fecha')->orderByDesc('id')->limit($limite)->get();
     }
 
-    /** Cálculo común de un fondo aparte (minibús, sonido) según el tipo de personal. */
-    private static function fondo(string $tipo, string $categoria, ?string $conceptoLike, ?string $desde, ?string $hasta): array
+    /** Cálculo de una cuenta aparte para un grupo de personas (ids). Efectivo y QR por separado. */
+    private static function fondo(array $ids, ?string $categoria, ?string $like, ?string $desde, ?string $hasta): array
     {
+        $vacio = [
+            'eventos' => 0,
+            'acumulado' => 0.0,
+            'pendiente' => 0.0,
+            'gastado' => 0.0,
+            'entregado' => 0.0,
+            'saldo' => 0.0,
+            'en_mano' => 0.0,
+            'entregado_ef' => 0.0,
+            'entregado_qr' => 0.0,
+            'gastado_ef' => 0.0,
+            'gastado_qr' => 0.0,
+            'en_mano_ef' => 0.0,
+            'en_mano_qr' => 0.0,
+        ];
+        if (!$ids) {
+            return $vacio;
+        }
+
         $base = fn() => DB::table('evento_participantes as ep')
             ->join('eventos as e', 'e.id', '=', 'ep.evento_id')
-            ->join('musicos_personal as mp', 'mp.id', '=', 'ep.persona_id')
             ->leftJoin('contratos as c', function ($j) {
                 $j->on('c.evento_id', '=', 'e.id')->whereNull('c.deleted_at');
             })
-            ->where('mp.tipo', $tipo)
+            ->whereIn('ep.persona_id', $ids)
             ->where('e.estado', '!=', 'Cancelado')
             ->whereDate('e.fecha_evento', '>=', self::MINIBUS_DESDE)
             ->when($desde, fn($q) => $q->whereDate('e.fecha_evento', '>=', $desde))
@@ -168,24 +261,34 @@ class Caja
             ->sum('ep.monto_asignado');
 
         $acumulado = (float) ($pagado->total ?? 0);
-        // Gastos del minibús: los registrados con su categoría y los antiguos que dicen "mini" en el concepto
-        $gastado = (float) MovimientoFinanciero::valido()->egresos()
-            ->where(fn($q) => $conceptoLike
-                ? $q->where('categoria', $categoria)->orWhere('concepto', 'like', $conceptoLike)
-                : $q->where('categoria', $categoria))
+
+        // Por método (todo lo que no es efectivo cuenta como QR)
+        $porMetodo = function ($filas) {
+            $r = ['Efectivo' => 0.0, 'QR' => 0.0];
+            foreach ($filas as $x) {
+                $r[str_contains(strtoupper((string) $x->m), 'EFECTIVO') ? 'Efectivo' : 'QR'] += (float) $x->t;
+            }
+            return $r;
+        };
+
+        $gas = $porMetodo(self::gastosDeCuenta(MovimientoFinanciero::valido()->egresos(), $ids, $categoria, $like)
             ->when($desde, fn($q) => $q->whereDate('fecha', '>=', $desde))
             ->when($hasta, fn($q) => $q->whereDate('fecha', '<=', $hasta))
-            ->sum('monto');
+            ->selectRaw('UPPER(metodo_pago) as m, SUM(monto) as t')->groupByRaw('UPPER(metodo_pago)')->get());
 
-        // Lo que ya se le entregó al minibús como pago de personal (ya salió de caja)
-        $entregado = (float) DB::table('pagos_participantes as pp')
+        // Lo que ya se le entregó como pago de personal (ya salió de caja)
+        $ent = $porMetodo(DB::table('pagos_participantes as pp')
             ->leftJoin('evento_participantes as ep', 'ep.id', '=', 'pp.evento_participante_id')
-            ->join('musicos_personal as mp', 'mp.id', '=', DB::raw('COALESCE(pp.persona_id, ep.persona_id)'))
             ->where('pp.estado', 'Valido')
-            ->where('mp.tipo', $tipo)
+            ->where(fn($q) => $q->whereIn('pp.persona_id', $ids)
+                ->orWhere(fn($w) => $w->whereNull('pp.persona_id')->whereIn('ep.persona_id', $ids)))
             ->when($desde, fn($q) => $q->whereRaw(self::fechaPagoSql('pp.fecha_pago') . ' >= ?', [$desde . ' 00:00:00']))
             ->when($hasta, fn($q) => $q->whereRaw(self::fechaPagoSql('pp.fecha_pago') . ' <= ?', [$hasta . ' 23:59:59']))
-            ->sum(DB::raw('pp.monto - COALESCE(pp.aporte_fondo, 0)'));
+            ->selectRaw('UPPER(pp.metodo_pago) as m, SUM(pp.monto - COALESCE(pp.aporte_fondo, 0)) as t')
+            ->groupByRaw('UPPER(pp.metodo_pago)')->get());
+
+        $gastado = $gas['Efectivo'] + $gas['QR'];
+        $entregado = $ent['Efectivo'] + $ent['QR'];
 
         return [
             'eventos' => (int) ($pagado->eventos ?? 0),
@@ -193,9 +296,16 @@ class Caja
             'pendiente' => $pendiente,
             'gastado' => $gastado,
             'entregado' => $entregado,
+            // Saldo de la cuenta: lo que entró por sus shows menos lo que ya se le pagó y lo que gastó. Es lo que sigue en la caja para ella.
             'saldo' => round($acumulado - $gastado - $entregado, 2),
             // Lo que la persona tiene en su poder: lo que ya recibió menos lo gastado (solo para mostrar; no mueve la caja)
             'en_mano' => round($entregado - $gastado, 2),
+            'entregado_ef' => $ent['Efectivo'],
+            'entregado_qr' => $ent['QR'],
+            'gastado_ef' => $gas['Efectivo'],
+            'gastado_qr' => $gas['QR'],
+            'en_mano_ef' => round($ent['Efectivo'] - $gas['Efectivo'], 2),
+            'en_mano_qr' => round($ent['QR'] - $gas['QR'], 2),
         ];
     }
 
@@ -224,28 +334,48 @@ class Caja
         return round($cobrado - $devuelto, 2);
     }
 
-    /** Lo que realmente se puede gastar: caja (ya sin fondo común) menos lo apartado para el minibús y el sonido. */
+    /** Lo que realmente se puede gastar: caja (ya sin fondo común) menos lo apartado para las cuentas aparte. */
     public static function disponible(): array
     {
         $caja = self::saldos();
         $total = (float) array_sum($caja);
-        $reservado = max(0.0, (float) self::minibus()['saldo']);
-        $reservadoSonido = max(0.0, (float) self::sonido()['saldo']);
+        $reservas = [];
+        $reservado = 0.0;
+        foreach (self::cuentas() as $c) {
+            $r = max(0.0, (float) $c['saldo']);
+            // La caja de cada cuenta es su saldo: lo que sigue en la caja general apartado para ella
+            $reservas[$c['clave']] = [
+                'nombre' => $c['nombre'],
+                'reservado' => $r,
+                'saldo' => (float) $c['saldo'],
+                'total' => round((float) $c['saldo'], 2),
+            ];
+            $reservado += $r;
+        }
 
         return [
             'caja' => $total,
             'efectivo' => (float) $caja['Efectivo'],
             'qr' => (float) $caja['QR'],
-            'minibus' => $reservado,
-            'sonido' => $reservadoSonido,
-            'disponible' => round($total - $reservado - $reservadoSonido, 2),
+            'minibus' => (float) ($reservas['minibus']['reservado'] ?? 0),
+            'sonido' => (float) ($reservas['sonido']['reservado'] ?? 0),
+            'cuentas' => $reservas,
+            'reservado' => $reservado,
+            'disponible' => round($total - $reservado, 2),
+            // Las cajas juntas: caja general (libre) + el saldo de cada cuenta aparte = lo que hay en la caja
+            'total_cuentas' => round($reservado, 2),
+            'dinero_total' => round($total, 2),
         ];
     }
 
-    /** Gastos del minibús/sonido: salen de la plata que ya se les entregó, no de la caja. */
-    private static function sinGastosDeFondos($q)
+    /**
+     * Quita de una consulta de movimientos los gastos de las cuentas aparte (minibús, sonido, etc.):
+     * salen de la plata que ya se les entregó, no de la caja.
+     */
+    public static function sinGastosDeFondos($q)
     {
-        return $q->where(fn($w) => $w->whereNull('categoria')->orWhereNotIn('categoria', [self::MINIBUS_CATEGORIA, self::SONIDO_CATEGORIA]))
+        return $q->whereNull('cuenta_persona_id')
+            ->where(fn($w) => $w->whereNull('categoria')->orWhereNotIn('categoria', [self::MINIBUS_CATEGORIA, self::SONIDO_CATEGORIA]))
             ->where(fn($w) => $w->whereNull('concepto')->orWhere('concepto', 'not like', '%mini%'));
     }
 

@@ -29,6 +29,7 @@ class GestionMusicosPersonal extends Component
     public $sueldo_mensual = '';
     public $va_en_todos_eventos = false;
     public $es_dueno = false;
+    public $cuenta_aparte = false;
     public $porcentaje_evento = '';
     public $estado = 'Activo';
     public $observaciones = '';
@@ -151,6 +152,7 @@ class GestionMusicosPersonal extends Component
             'sueldo_mensual',
             'va_en_todos_eventos',
             'es_dueno',
+            'cuenta_aparte',
             'porcentaje_evento',
             'observaciones',
             'isEdit',
@@ -176,6 +178,7 @@ class GestionMusicosPersonal extends Component
         $this->sueldo_mensual = $p->sueldo_mensual !== null ? (float) $p->sueldo_mensual : '';
         $this->va_en_todos_eventos = (bool) $p->va_en_todos_eventos;
         $this->es_dueno = (bool) ($p->es_dueno ?? false);
+        $this->cuenta_aparte = (bool) ($p->cuenta_aparte ?? false);
         $this->porcentaje_evento = $p->porcentaje_evento ?? '';
         $this->estado = $p->estado ?: 'Activo';
         $this->observaciones = $p->observaciones;
@@ -210,6 +213,8 @@ class GestionMusicosPersonal extends Component
             'tarifa_evento' => $esMensual ? null : (float) $this->tarifa_evento,
             'sueldo_mensual' => $esMensual ? (float) $this->sueldo_mensual : null,
             'va_en_todos_eventos' => (bool) $this->va_en_todos_eventos,
+            // Cuenta aparte (como el minibús): lo que recibe y lo que gasta se lleva por separado, con efectivo y QR
+            'cuenta_aparte' => (bool) $this->cuenta_aparte,
         ];
 
         if ($this->isEdit) {
